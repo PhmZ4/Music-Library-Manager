@@ -1,0 +1,92 @@
+# 03 — Infrastructure Docker
+
+Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extract`, et le reste de l'application. Les livrables de ce document sont `docker/Dockerfile` et `docker/docker-compose.yml` (commités avec ce document).
+
+## 1. Conteneur
+
+| Aspect | Choix | Justification |
+|---|---|---|
+| Base | `python:3.12-slim` | Surface réduite, pip natif |
+| Binaire externe | `sacd_extract` (compilé dans l'image, outil de référence pour SACD ISO) | F8 |
+| Écoute | `127.0.0.1:8080` uniquement | Pas d'accès public (cadrage §2). Compose : `ports: ["127.0.0.1:8080:8080"]` — même le bridge est limité à la boucle locale du serveur ; l'accès passe par tunnel SSH |
+| User | `appuser` (uid 1000) | Le volume musique doit être lisible/écrit par ce uid ; documenté en doc utilisateur (chown ou mapping d'uid sur l'hôte) |
+| Redémarrage | `restart: unless-stopped` | Disponibilité (cadrage §10) |
+| Temps | UTC | Tous les horodatages de base/journaux en UTC |
+
+## 2. Volumes
+
+| Montage | Hôte (exemple) | Conteneur | Rôle |
+|---|---|---|---|
+| musique | `/mnt/music` (à confirmer à la phase 0) | `/music` | Lecture/écriture de la bibliothèque (RW) |
+| données | `/opt/mlm/data` | `/data` | Base SQLite, sauvegardes, fichiers de travail (log jobs, cache) |
+
+Règle : **le conteneur ne touche à rien d'autre**. Aucun autre volume, aucun socket.
+
+## 3. Variables d'environnement
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `MLM_MUSIC_ROOT` | `/music` | Racine de la bibliothèque (chemin conteneur) |
+| `MLM_DATA_DIR` | `/data` | Base SQLite + sauvegardes |
+| `MLM_DB_PATH` | `/data/mlm.db` | Chemin de la base |
+| `MLM_USER_AGENT` | `Music-Library-Manager/1.0 (usage non commercial; contact local)` | En-tête obligatoire des requêtes MusicBrainz (cadrage F9.7) |
+| `MLM_SCAN_INTERVAL_MIN` | `30` | Fréquence du scan incrémental (F6) |
+| `MLM_BACKUP_RETENTION_DAYS` | `7` | Rétention des sauvegardes SQLite |
+
+Tout le reste (conserver_iso, chemins quarantaine/dépôt, etc.) vit dans la table `params` de la base, pas dans l'environnement : modifiable à chaud via l'UI, sauvegardé avec la base.
+
+## 4. Dockerfile (extrait)
+
+```dockerfile
+FROM python:3.12-slim
+# dépendances système : sacd_extract (compilé) + utilitaires
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libssl-dev pkg-config git ca-certificates sqlite3 \
+    && git clone --depth 1 https://github.com/urosz/sacd_extract.git /tmp/sacd \
+    && make -C /tmp/sacd && cp /tmp/sacd/sacd_extract /usr/local/bin/ \
+    && rm -rf /tmp/sacd /var/lib/apt/lists/*
+# application
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY src/ /app/src/
+RUN useradd -u 1000 -m appuser && mkdir -p /data /music && chown appuser /data /music
+USER appuser
+WORKDIR /app
+EXPOSE 8080
+HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/admin/sante', timeout=5)"
+CMD ["python", "-m", "mlm"]
+```
+
+Points d'attention :
+- `sacd_extract` est compilé **dans** l'image (pas de dépendance hôte) ; à la phase 0, on vérifiera que le build passe sur la cible (arm64 vs amd64 du serveur) — sinon fallback : binaire précompilé ou installation hôte + montage
+- Le `HEALTHCHECK` pointe sur l'endpoint santé (doc 02 §9) : Docker redémarre le conteneur s'il ne répond plus
+- Le conteneur **redémarre les jobs interrompus** au boot (relance des jobs `en_cours`/`suspendue`, doc 01 §iso_jobs) — c'est la garantie de reprise après crash
+
+## 5. Compose
+
+Voir `docker/docker-compose.yml`. Résumé :
+
+- service unique `mlm`, image construite depuis `docker/Dockerfile`
+- `ports: ["127.0.0.1:8080:8080"]`
+- volumes : `/mnt/music:/music`, `/opt/mlm/data:/data`
+- `restart: unless-stopped`
+- pas de réseau exposé, pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
+
+## 6. Accès utilisateur
+
+Mode principal : tunnel SSH depuis la machine de travail :
+
+```bash
+ssh -L 8080:127.0.0.1:8080 user@serveur
+# puis ouvrir http://127.0.0.1:8080
+```
+
+Mode secondaire (réseau local seulement, au choix) : `ports: ["192.168.x.y:8080:8080"]` dans le compose — à activer uniquement si le tunnel est insuffisant ; documenté comme moins sûr (aucune authentification dans l'application, monousers).
+
+## 7. Sauvegarde et exploitation
+
+- **Sauvegarde SQLite** : job applicatif quotidien (au premier boot de la journée) : `sqlite3 .backup` vers `/data/backups/mlm-AAAA-MM-JJ.db`, purge au-delà de `MLM_BACKUP_RETENTION_DAYS`. Le conteneur étant l'unique écrivain de la base, le backup online est sûr (WAL)
+- **Sauvegarde de l'arborescence de travail** : `/data` (base + journaux + backups) est petit (< 100 Mo estimé) — la doc utilisateur (phase 6) indiquera de l'inclure dans la sauvegarde du serveur ; les fichiers audio ne sont pas sauvegardés par l'application (responsabilité de l'hôte)
+- **Mises à jour** : rebuild de l'image (`docker compose build` + `up -d`) ; les migrations de base s'appliquent au boot (doc 01 §6)
+- **Logs** : journalisation structurée (JSON) sur stdout → journal de Docker ; les logs de jobs (sacd_extract) sont aussi persistés dans `/data/jobs/<id>.log`
+- **Vérification de phase 0** : sortie internet HTTPS du conteneur vers musicbrainz.org (testée à la phase 0, doc 04 n'est pas concerné — c'est un contrôle d'infra)
