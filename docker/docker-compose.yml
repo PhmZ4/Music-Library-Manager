@@ -1,0 +1,34 @@
+# Music-Library-Manager
+# Accès : tunnel SSH recommandé (docs/architecture/03-infrastructure-docker.md §6)
+#   ssh -L 8080:127.0.0.1:8080 user@serveur  puis  http://127.0.0.1:8080
+#
+# À adapter à l'hôte :
+#   - chemin du volume musique (ex. /mnt/music)
+#   - chemin des données (ex. /opt/mlm/data)
+#   - uid du volume musique = 1000 (appuser) ou ajuster useradd dans le Dockerfile
+services:
+  mlm:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: mlm:latest
+    container_name: mlm
+    ports:
+      # Boucle locale uniquement — pas d'accès public (cadrage §2)
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - /mnt/music:/music          # bibliothèque (RW)
+      - /opt/mlm/data:/data        # base SQLite + sauvegardes + logs de jobs
+    environment:
+      MLM_MUSIC_ROOT: /music
+      MLM_DATA_DIR: /data
+      MLM_DB_PATH: /data/mlm.db
+      MLM_USER_AGENT: "Music-Library-Manager/1.0 (usage non commercial)"
+      MLM_SCAN_INTERVAL_MIN: "30"
+      MLM_BACKUP_RETENTION_DAYS: "7"
+    restart: unless-stopped
+    # Confinement
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
