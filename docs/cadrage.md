@@ -1,77 +1,142 @@
-# Note de cadrage v4 — Périmètre définitif
+# Note de cadrage — Music-Library-Manager (v5)
 
-## 1. Changements de périmètre
+## 1. Contexte et objectif
 
-| Élément | Décision |
-|---|---|
-| Renommage/déplacement (F5) | **Supprimé** — les fichiers restent dans leur répertoire d'origine, structure `Music/Genre/Artiste/Album` conservée telle quelle |
-| Enrichissement des métadonnées (F9) | **Ajouté** — recherche automatique des métadonnées manquantes via MusicBrainz, avec validation avant écriture |
-| ISO | **SACD uniquement** → extraction en DSF via `sacd_extract` |
+Application web monousers de gestion d'une bibliothèque musicale hébergée sur un serveur Linux : indexation, métadonnées, extraction des ISO SACD et enrichissement des métadonnées. La lecture est assurée par Lyrion Music Server (LMS) : l'application ne stocke ni ne diffuse d'audio.
 
-Le journal de renommage réversible n'est plus nécessaire. En revanche, je conserve un **journal des écritures de tags** (quel album, quels champs, quand, ancienne → nouvelle valeur) : c'est votre trace pour annuler une mise à jour de métadonnées maladroite, et cela coûte très peu.
+Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, FLAC, DSF, plus des ISO SACD à extraire.
 
-## 2. Périmètre fonctionnel définitif
+## 2. Contraintes et hypothèses
+
+**Établi :**
+- Serveur Linux, accès direct au disque, un seul conteneur Docker
+- Pas d'accès public : écoute sur `127.0.0.1`, accès par tunnel SSH (ou réseau local)
+- Monousers, sans authentification, hors périmètre RGPD
+- Structure existante `Music/Genre/Artiste/Album` conservée : **aucun fichier existant n'est renommé ni déplacé**
+- Pochette d'album : fichier jpg/png nommé d'après l'album, dans le dossier de l'album
+- Rescan LMS : manuel, déclenché par l'utilisateur après modifications
+- Pas de fichiers compagnons `.meta` pour les DSF
+- ISO : SACD uniquement
+
+**Hypothèses à valider en phase 0 :**
+- Sortie internet (HTTPS) du serveur vers musicbrainz.org
+- Politique de tags WAV (audit d'un échantillon de fichiers)
+- Emplacement des ISO dans l'arbre (hypothèse : détectés où qu'ils soient sous `Music/`)
+- Nombre exact de pistes pour le dimensionnement
+
+## 3. Périmètre fonctionnel
 
 | # | Fonctionnalité |
 |---|---|
-| F1 | Indexation : scan initial + incrémental (pistes WAV/FLAC/DSF, ISO, images d'album) |
-| F2 | Catalogue : arbre Artiste → Album → Piste, genres, années |
+| F1 | Indexation : scan initial + incrémental (pistes WAV/FLAC/DSF, ISO, images) ; les pistes en quarantaine sont indexées avec leur statut |
+| F2 | Catalogue : arbre Artiste → Album → Piste, genres, années, statuts (ok / quarantaine / incomplet) |
 | F3 | Recherche plein texte + filtres combinés |
-| F4 | Édition des métadonnées et pochettes (simple et en masse), pochette externe indexée et associée à l'album |
+| F4 | Édition des métadonnées et pochettes (simple et en masse), journal des écritures (D7) |
+| F5 | ~~Renommage/déplacement~~ — **supprimé du périmètre**, sauf le déplacement de sortie de quarantaine (F8) |
 | F6 | Import : dossiers surveillés, indexation automatique des nouveaux fichiers |
-| F7 | Doublons et orphelins (pistes dupliquées, images sans album, albums sans image) |
-| F8 | Extraction SACD ISO → DSF (jobs asynchrones, reprise après interruption, ISO archivé dans `archive/iso`) |
-| F9 | Enrichissement MusicBrainz (détail en section 3) |
+| F7 | Doublons et orphelins : rapport + actions proposées validées une à une (D6) |
+| F8 | Extraction SACD ISO → DSF avec quarantaine (D4, D5) — spec §8 |
+| F9 | Enrichissement MusicBrainz avec validation humaine (D1–D3) — spec §9 |
 
-## 3. Conception du module F9 — enrichissement avec vérification
+## 4. Décisions clés
 
-C'est le module le plus délicat ; votre exigence de « bonne vérification » est la bonne. Conception retenue :
+| # | Décision | Choix retenu |
+|---|---|---|
+| D1 | Identifiants MusicBrainz | Stockés dans les tags des fichiers (`MUSICBRAINZ_ALBUMID`/`_RECID`/`_TRKID`) et dans la base |
+| D2 | Champs d'enrichissement | Tous les champs manquants (artiste, album, année, genre, liste des pistes, compositeur, pochette) |
+| D3 | Pochettes | JPEG ~1000 px, nommée d'après l'album, dans le dossier album |
+| D4 | ISO après extraction | Supprimés après vérification d'intégrité réussie ; **en cas de doute, validation humaine avant suppression** ; paramètre global « conserver les ISO » disponible |
+| D5 | Pistes extraites | Quarantaine dans `Music/_a_classer/` jusqu'à validation des métadonnées, puis déplacement dans l'arbre (seul déplacement autorisé par l'application) |
+| D6 | Doublons | Hash exact + formats mixtes ; rapport + actions proposées (exclure, supprimer) validées une à une |
+| D7 | Écritures de tags | Toujours journalisées (entité, champ, ancienne → nouvelle valeur, source, horodatage) |
 
-1. **Détection** : l'application liste les albums incomplets (artiste, album, année, pistes, durée, pochette manquants)
-2. **Recherche** : requête MusicBrainz par artiste + titre d'album existants (ou par nom de fichier si les tags sont vides) ; plusieurs candidats possibles si l'album est ambigu (reprises, live, éditions différentes)
-3. **Vérification** : pour chaque album, affichage **côte à côte** — vos données actuelles vs proposition MusicBrainz — avec :
-   - score de confiance du matching
-   - diff champ par champ (seuls les champs manquants ou différents sont surlignés)
-   - **sélection par champ** : vous acceptez la liste des pistes mais gardez votre année, par exemple
-4. **Validation humaine systématique** : aucune écriture automatique. Vous validez album par album ou par lot, puis les tags sont écrits dans les fichiers (FLAC, WAV, DSF) et le journal d'écriture est alimenté
-5. **Pochette** : si l'album n'a pas d'image, proposition de téléchargement depuis Cover Art Archive (associé à MusicBrainz), enregistrée dans le dossier album selon votre convention (nommée d'après l'album)
-
-**Point d'attention** : le serveur doit avoir une **sortie internet** (HTTPS sortant vers musicbrainz.org). À vérifier sur votre configuration réseau.
-
-Rappel des faits vérifiés : l'API MusicBrainz est gratuite pour un usage non commercial, sans compte, avec simplement l'obligation d'envoyer un identifiant `User-Agent` (source : documentation officielle musicbrainz.org, consultée aujourd'hui).
-
-## 4. Architecture définitive
+## 5. Architecture
 
 ```mermaid
 flowchart TD
     U["Navigateur (tunnel SSH / réseau local)"] --> API["FastAPI + SQLite (conteneur Docker)"]
     API --> JOB["File de jobs (extraction ISO, lots d'enrichissement)"]
     JOB --> SE["sacd_extract"]
-    API --> FS["Music/Genre/Artiste/Album (WAV, FLAC, DSF, ISO, images)"]
+    API --> FS["Music/Genre/Artiste/Album + Music/_a_classer (WAV, FLAC, DSF, ISO, images)"]
     API -->|"HTTPS sortant"| MB["API MusicBrainz + Cover Art Archive"]
     API -.->|"rescan manuel après modifications"| LMS["Lyrion Music Server"]
 ```
 
-Inchangé sinon : un seul conteneur, écoute sur `127.0.0.1`, SQLite, image Docker sur mesure (Python, `mutagen`, `sacd_extract`).
+Un seul conteneur (Python, `mutagen`, `sacd_extract`), file de jobs séquentielle (un job à la fois pour éviter les conflits d'écriture), écoute sur `127.0.0.1`.
 
-## 5. Feuille de route définitive
+## 6. Modèle de données (brouillon)
+
+- **artists** : id, nom, alias, mbid
+- **albums** : id, artiste, titre, année, genre, mbid, chemin de la pochette, statut (ok / quarantaine / incomplet)
+- **tracks** : id, album, titre, n° piste, n° disque, année, genre, compositeur, durée, format, échantillonnage, profondeur, chemin, hash, mbid, statut
+- **iso_jobs** : id, chemin de l'ISO, statut, dates, dossier de destination, ISO supprimé (oui/non)
+- **tag_writes** : id, horodatage, entité (album/piste), champ, ancienne valeur, nouvelle valeur, source (manuel / MusicBrainz)
+- **enrich_candidates** : id, album, mbid candidat, score de confiance, champs proposés, statut (en attente / validé / rejeté)
+
+## 7. Politique de tags par format
+
+| Format | Standard d'écriture | Pochette | MBID |
+|---|---|---|---|
+| FLAC | Vorbis Comments | Block picture intégrée | `MUSICBRAINZ_ALBUMID`/`_RECID`/`_TRKID` |
+| WAV | **À fixer par l'audit phase 0** (hypothèse : chunk ID3v2 ; BEXT seulement s'il existe déjà) | Chunk ID3 (APIC) | Chunk ID3 (TXXX) |
+| DSF | Frames ID3v2 dans le chunk `META` (supporté par `mutagen`, vérifié) | Frame APIC | Frame TXXX |
+
+Règle générale : en cas de blocs de tags multiples incohérents, priorité documentée par format (fixée en phase 0 après audit).
+
+## 8. Module ISO (F8) — spécification
+
+1. **Détection** : fichiers `.iso` détectés dans l'arbre, listés dans une vue dédiée
+2. **Job d'extraction** : `sacd_extract`, sortie DSD native en `.dsf` ; **vérification d'espace disque avant démarrage** (un album DSF extrait pèse 2 à 3 fois l'ISO)
+3. **Destination** : `Music/_a_classer/<Artiste ou nom de l'ISO>/<Album ou nom de l'ISO>/NN - Titre.dsf` (noms issus du TOC de l'ISO)
+4. **Vérification d'intégrité** : nombre de pistes = TOC, en-têtes DSF lisibles, tailles cohérentes
+5. **Suppression de l'ISO** : uniquement après vérification réussie (D4) ; **en cas de doute, validation humaine avant suppression** ; paramètre global « conserver les ISO » disponible
+6. **Reprise après interruption** : les pistes déjà écrites sont détectées à la relance, pas de doublon
+7. **Suite** : les pistes entrent au catalogue avec statut « quarantaine » et alimentent la file d'enrichissement F9
+
+## 9. Module MusicBrainz (F9) — spécification
+
+1. **Détection** : albums incomplets (artiste, album, année, pistes, durée, pochette manquants) + albums en quarantaine
+2. **Matching** : MBID existant → recherche directe ; sinon artiste + titre d'album ; sinon noms de fichiers. Plusieurs candidats possibles avec score de confiance
+3. **Validation** : affichage côte à côte (données actuelles vs proposition), diff champ par champ, **sélection par champ**, validation album par album ou par lot. **Aucune écriture automatique**
+4. **Écriture** : tous les champs manquants acceptés (D2) + MBID dans les tags (D1) + journal (D7)
+5. **Pochette** : téléchargement depuis Cover Art Archive en JPEG ~1000 px, nommée d'après l'album, dans le dossier album (D3)
+6. **Sortie de quarantaine** : après validation, l'album est déplacé de `Music/_a_classer/` vers `Music/<Genre>/Artiste/Album` (genre issu de l'enrichissement, repli « Divers ») — seul déplacement effectué par l'application
+7. **API** : gratuite pour usage non commercial, sans compte, `User-Agent` obligatoire (source : documentation officielle musicbrainz.org, vérifiée)
+
+## 10. Exigences non fonctionnelles
+
+- **Performance** : indexation complète de ~20 000 pistes < 5 min ; recherche < 1 s
+- **Sauvegarde** : base SQLite + journaux, sauvegarde quotidienne (`sqlite3 .backup`), rétention 7 jours
+- **Journalisation** : logs applicatifs + journal des écritures de tags + journal des jobs ISO
+- **Disponibilité** : conteneur unique, redémarrage automatique
+- **Sécurité** : écoute `127.0.0.1` uniquement, aucune exposition publique
+- **Quarantaine** : compteur d'albums en attente de classement visible en permanence dans le catalogue
+
+## 11. Feuille de route
 
 | Phase | Contenu | Durée |
 |---|---|---|
-| 0 | Cadrage final, image Docker, schéma SQLite, politique de tags par format, audit d'un échantillon de fichiers, vérification de la sortie internet | 1 semaine |
-| 1 | Indexation + catalogue lecture seule (pistes, ISO, pochettes) | 1,5 semaine |
+| 0 | Cadrage final, image Docker, schéma SQLite, audit d'un échantillon de fichiers (politique WAV), vérification de la sortie internet | 1 semaine |
+| 1 | Indexation + catalogue lecture seule (pistes, ISO, pochettes, statuts) | 1,5 semaine |
 | 2 | Recherche et navigation | 1 semaine |
-| 3 | Édition des métadonnées + pochettes + journal d'écriture | 1,5 semaine |
-| 4 | Module ISO : extraction SACD→DSF, jobs asynchrones, archivage | 1,5 semaine |
-| 5 | Module enrichissement MusicBrainz : matching, diff, validation, écriture | 2 semaines |
-| 6 | Doublons/orphelins, sauvegarde SQLite, documentation (dont procédure de rescan LMS) | 1 semaine |
+| 3 | Édition des métadonnées + pochettes + journal des écritures | 1,5 semaine |
+| 4 | Module ISO : extraction, quarantaine, vérification d'intégrité, suppression conditionnelle | 1,5 semaine |
+| 5 | Module MusicBrainz : matching, diff, validation, écriture, sortie de quarantaine | 2 semaines |
+| 6 | Doublons/orphelins, sauvegarde, documentation (dont procédure de rescan LMS) | 1 semaine |
 
 **Total : ~9,5 semaines**, MVP consultable dès la fin de la phase 1.
 
-## 6. Risques et angles morts
+## 12. Risques
 
-1. **Faux positifs du matching** : même titre d'album, artiste différent ou édition différente — c'est pourquoi la validation humaine est systématique et le diff est champ par champ. Ne jamais activer d'application en masse sans revue
-2. **Couverture MusicBrainz incomplète** : lives, compilations régionales et enregistrements rares sont parfois absents ou erronés — l'application doit pouvoir laisser un album « sans candidat » sans forcer
-3. **Pistes extraites des ISO** : le TOC d'un SACD ISO donne rarement artiste/album complets — les pistes extraites alimenteront directement la file d'enrichissement F9, et le dossier `Genre/Artiste/Album` de destination sera créé avec un genre de repli (`Divers`) tant que les métadonnées ne sont pas confirmées
-4. **Rescan LMS** : nécessaire après extraction ISO **et** après lots de mise à jour de tags — rappel affiché par l'application + procédure documentée
-5. **Espace disque** : vérification avant chaque extraction ISO (un album DSF extrait pèse 2 à 3 fois l'ISO)
+1. **Suppression des ISO (D4)** : perte de la source d'origine DSD en cas de corruption ultérieure d'un fichier extrait — mitigation : vérification d'intégrité systématique avant suppression, validation humaine en cas de doute, paramètre « conserver les ISO ». *Décision confirmée par le commanditaire*
+2. **Faux positifs du matching** : validation humaine systématique, diff champ par champ, jamais d'application en masse sans revue
+3. **Couverture MusicBrainz incomplète** : lives, compilations régionales, enregistrements rares — l'application doit pouvoir laisser un album « sans candidat »
+4. **Quarantaine oubliée** : compteur visible en permanence dans le catalogue (albums en attente de classement)
+5. **Rescan LMS** : nécessaire après extraction ISO et après lots de mise à jour de tags — rappel affiché + procédure documentée
+6. **Espace disque** : vérification avant chaque extraction ISO
+
+## 13. Points ouverts
+
+- Politique de tags WAV (audit phase 0)
+- Emplacement exact des ISO dans l'arbre
+- Procédure de rescan LMS (à documenter en phase 6)
