@@ -1,4 +1,4 @@
-# Note de cadrage — Music-Library-Manager (v5)
+# Note de cadrage — Music-Library-Manager (v6)
 
 ## 1. Contexte et objectif
 
@@ -14,14 +14,13 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 - Monousers, sans authentification, hors périmètre RGPD
 - Structure existante `Music/Genre/Artiste/Album` conservée : **aucun fichier existant n'est renommé ni déplacé**
 - Pochette d'album : fichier jpg/png nommé d'après l'album, dans le dossier de l'album
-- Rescan LMS : manuel, déclenché par l'utilisateur après modifications
+- Rescan LMS : manuel, déclenché par l'utilisateur après modifications (D10)
 - Pas de fichiers compagnons `.meta` pour les DSF
-- ISO : SACD uniquement
+- ISO : SACD uniquement ; détection sur tout l'arbre `Music/` + dossier de dépôt dédié (D9)
 
 **Hypothèses à valider en phase 0 :**
 - Sortie internet (HTTPS) du serveur vers musicbrainz.org
-- Politique de tags WAV (audit d'un échantillon de fichiers)
-- Emplacement des ISO dans l'arbre (hypothèse : détectés où qu'ils soient sous `Music/`)
+- Politique de tags WAV : hypothèse retenue (écriture en chunk ID3v2, BEXT seulement s'il existe déjà), validée par un audit d'un échantillon de fichiers (D8)
 - Nombre exact de pistes pour le dimensionnement
 
 ## 3. Périmètre fonctionnel
@@ -33,7 +32,7 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 | F3 | Recherche plein texte + filtres combinés |
 | F4 | Édition des métadonnées et pochettes (simple et en masse), journal des écritures (D7) |
 | F5 | ~~Renommage/déplacement~~ — **supprimé du périmètre**, sauf le déplacement de sortie de quarantaine (F8) |
-| F6 | Import : dossiers surveillés, indexation automatique des nouveaux fichiers |
+| F6 | Import : dossiers surveillés (dont le dossier de dépôt ISO, D9), indexation automatique des nouveaux fichiers |
 | F7 | Doublons et orphelins : rapport + actions proposées validées une à une (D6) |
 | F8 | Extraction SACD ISO → DSF avec quarantaine (D4, D5) — spec §8 |
 | F9 | Enrichissement MusicBrainz avec validation humaine (D1–D3) — spec §9 |
@@ -49,6 +48,9 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 | D5 | Pistes extraites | Quarantaine dans `Music/_a_classer/` jusqu'à validation des métadonnées, puis déplacement dans l'arbre (seul déplacement autorisé par l'application) |
 | D6 | Doublons | Hash exact + formats mixtes ; rapport + actions proposées (exclure, supprimer) validées une à une |
 | D7 | Écritures de tags | Toujours journalisées (entité, champ, ancienne → nouvelle valeur, source, horodatage) |
+| D8 | Politique de tags WAV | Hypothèse retenue : écriture en chunk ID3v2 ; BEXT utilisé seulement s'il existe déjà. L'audit d'un échantillon en phase 0 confirme ou corrige |
+| D9 | Détection des ISO | Couvre tout l'arbre `Music/` + dossier de dépôt dédié `Music/_depot_iso/` pour les nouveaux ISO à extraire ; après extraction, l'ISO est traité comme les autres (supprimé ou conservé selon D4) et le dossier de dépôt reste vide |
+| D10 | Rescan LMS | Manuel, à la charge de l'utilisateur ; aucune automatisation dans ce périmètre. L'API LMS est une **extension future possible**, hors périmètre |
 
 ## 5. Architecture
 
@@ -57,7 +59,7 @@ flowchart TD
     U["Navigateur (tunnel SSH / réseau local)"] --> API["FastAPI + SQLite (conteneur Docker)"]
     API --> JOB["File de jobs (extraction ISO, lots d'enrichissement)"]
     JOB --> SE["sacd_extract"]
-    API --> FS["Music/Genre/Artiste/Album + Music/_a_classer (WAV, FLAC, DSF, ISO, images)"]
+    API --> FS["Music/Genre/Artiste/Album + Music/_a_classer + Music/_depot_iso (WAV, FLAC, DSF, ISO, images)"]
     API -->|"HTTPS sortant"| MB["API MusicBrainz + Cover Art Archive"]
     API -.->|"rescan manuel après modifications"| LMS["Lyrion Music Server"]
 ```
@@ -78,14 +80,14 @@ Un seul conteneur (Python, `mutagen`, `sacd_extract`), file de jobs séquentiell
 | Format | Standard d'écriture | Pochette | MBID |
 |---|---|---|---|
 | FLAC | Vorbis Comments | Block picture intégrée | `MUSICBRAINZ_ALBUMID`/`_RECID`/`_TRKID` |
-| WAV | **À fixer par l'audit phase 0** (hypothèse : chunk ID3v2 ; BEXT seulement s'il existe déjà) | Chunk ID3 (APIC) | Chunk ID3 (TXXX) |
+| WAV | Chunk ID3v2 (hypothèse D8, confirmée par l'audit phase 0) ; BEXT seulement s'il existe déjà | Chunk ID3 (APIC) | Chunk ID3 (TXXX) |
 | DSF | Frames ID3v2 dans le chunk `META` (supporté par `mutagen`, vérifié) | Frame APIC | Frame TXXX |
 
 Règle générale : en cas de blocs de tags multiples incohérents, priorité documentée par format (fixée en phase 0 après audit).
 
 ## 8. Module ISO (F8) — spécification
 
-1. **Détection** : fichiers `.iso` détectés dans l'arbre, listés dans une vue dédiée
+1. **Détection** : fichiers `.iso` détectés sur tout l'arbre `Music/`, y compris le dossier de dépôt dédié `Music/_depot_iso/` (D9) ; liste dans une vue dédiée
 2. **Job d'extraction** : `sacd_extract`, sortie DSD native en `.dsf` ; **vérification d'espace disque avant démarrage** (un album DSF extrait pèse 2 à 3 fois l'ISO)
 3. **Destination** : `Music/_a_classer/<Artiste ou nom de l'ISO>/<Album ou nom de l'ISO>/NN - Titre.dsf` (noms issus du TOC de l'ISO)
 4. **Vérification d'intégrité** : nombre de pistes = TOC, en-têtes DSF lisibles, tailles cohérentes
@@ -111,18 +113,19 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 - **Disponibilité** : conteneur unique, redémarrage automatique
 - **Sécurité** : écoute `127.0.0.1` uniquement, aucune exposition publique
 - **Quarantaine** : compteur d'albums en attente de classement visible en permanence dans le catalogue
+- **Rappel LMS** : bannière « rescan LMS à faire » après extraction ISO et après lots de mise à jour de tags (procédure manuelle, D10)
 
 ## 11. Feuille de route
 
 | Phase | Contenu | Durée |
 |---|---|---|
-| 0 | Cadrage final, image Docker, schéma SQLite, audit d'un échantillon de fichiers (politique WAV), vérification de la sortie internet | 1 semaine |
+| 0 | Cadrage final, image Docker, schéma SQLite, audit d'un échantillon de fichiers WAV (D8), vérification de la sortie internet | 1 semaine |
 | 1 | Indexation + catalogue lecture seule (pistes, ISO, pochettes, statuts) | 1,5 semaine |
 | 2 | Recherche et navigation | 1 semaine |
 | 3 | Édition des métadonnées + pochettes + journal des écritures | 1,5 semaine |
-| 4 | Module ISO : extraction, quarantaine, vérification d'intégrité, suppression conditionnelle | 1,5 semaine |
+| 4 | Module ISO : extraction, quarantaine, vérification d'intégrité, suppression conditionnelle, dossier de dépôt | 1,5 semaine |
 | 5 | Module MusicBrainz : matching, diff, validation, écriture, sortie de quarantaine | 2 semaines |
-| 6 | Doublons/orphelins, sauvegarde, documentation (dont procédure de rescan LMS) | 1 semaine |
+| 6 | Doublons/orphelins, sauvegarde, documentation (dont rappel de rescan LMS) | 1 semaine |
 
 **Total : ~9,5 semaines**, MVP consultable dès la fin de la phase 1.
 
@@ -135,8 +138,9 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 5. **Rescan LMS** : nécessaire après extraction ISO et après lots de mise à jour de tags — rappel affiché + procédure documentée
 6. **Espace disque** : vérification avant chaque extraction ISO
 
-## 13. Points ouverts
+## 13. État du cadrage
 
-- Politique de tags WAV (audit phase 0)
-- Emplacement exact des ISO dans l'arbre
-- Procédure de rescan LMS (à documenter en phase 6)
+Toutes les décisions de périmètre sont actées (D1–D10). Le cadrage est **figé** ; il ne subsiste que :
+
+- **Travaux de phase 0** (non descriptifs) : audit d'échantillon WAV confirmant D8, vérification de la sortie internet, dimensionnement exact
+- **Extension future possible** (hors périmètre, à rediscuter plus tard) : automatisation du rescan LMS via l'API de Lyrion Music Server
