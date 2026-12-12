@@ -9,7 +9,7 @@ Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extrac
 | Base | `python:3.12-slim` | Surface réduite, pip natif |
 | Binaire externe | `sacd_extract` (compilé dans l'image, outil de référence pour SACD ISO) | F8 |
 | Écoute | `127.0.0.1:8080` uniquement | Pas d'accès public (cadrage §2). Compose : `ports: ["127.0.0.1:8080:8080"]` — même le bridge est limité à la boucle locale du serveur ; l'accès passe par tunnel SSH |
-| User | `appuser` (uid 1000) | Le volume musique doit être lisible/écrit par ce uid ; documenté en doc utilisateur (chown ou mapping d'uid sur l'hôte) |
+| User | `appuser` (uid 1000) | Volume réel : `/media/philippe/ExtDisk/Music` en `root:root` mode 777 — accessible en écriture par n'importe quel uid (vérifié phase 0) ; uid 1000 (philippe) retenu |
 | Redémarrage | `restart: unless-stopped` | Disponibilité (cadrage §10) |
 | Temps | UTC | Tous les horodatages de base/journaux en UTC |
 
@@ -17,7 +17,7 @@ Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extrac
 
 | Montage | Hôte (exemple) | Conteneur | Rôle |
 |---|---|---|---|
-| musique | `/mnt/music` (à confirmer à la phase 0) | `/music` | Lecture/écriture de la bibliothèque (RW) |
+| musique | `/media/philippe/ExtDisk/Music` (relevé phase 0, disque USB `/dev/sdb2`) | `/music` | Lecture/écriture de la bibliothèque (RW) |
 | données | `/opt/mlm/data` | `/data` | Base SQLite, sauvegardes, fichiers de travail (log jobs, cache) |
 
 Règle : **le conteneur ne touche à rien d'autre**. Aucun autre volume, aucun socket.
@@ -58,7 +58,7 @@ CMD ["python", "-m", "mlm"]
 ```
 
 Points d'attention :
-- `sacd_extract` est compilé **dans** l'image (pas de dépendance hôte) ; à la phase 0, on vérifiera que le build passe sur la cible (arm64 vs amd64 du serveur) — sinon fallback : binaire précompilé ou installation hôte + montage
+- `sacd_extract` est compilé **dans** l'image (pas de dépendance hôte) ; le serveur est **x86_64** (relevé phase 0) — le build sera validé au premier `docker compose build` de la phase 1, fallback : binaire précompilé amd64
 - Le `HEALTHCHECK` pointe sur l'endpoint santé (doc 02 §9) : Docker redémarre le conteneur s'il ne répond plus
 - Le conteneur **redémarre les jobs interrompus** au boot (relance des jobs `en_cours`/`suspendue`, doc 01 §iso_jobs) — c'est la garantie de reprise après crash
 
@@ -68,7 +68,7 @@ Voir `docker/docker-compose.yml`. Résumé :
 
 - service unique `mlm`, image construite depuis `docker/Dockerfile`
 - `ports: ["127.0.0.1:8080:8080"]`
-- volumes : `/mnt/music:/music`, `/opt/mlm/data:/data`
+- volumes : `/media/philippe/ExtDisk/Music:/music`, `/opt/mlm/data:/data`
 - `restart: unless-stopped`
 - pas de réseau exposé, pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
 
@@ -77,7 +77,7 @@ Voir `docker/docker-compose.yml`. Résumé :
 Mode principal : tunnel SSH depuis la machine de travail :
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 user@serveur
+ssh -L 8080:127.0.0.1:8080 philippe@192.168.0.190
 # puis ouvrir http://127.0.0.1:8080
 ```
 
@@ -89,4 +89,6 @@ Mode secondaire (réseau local seulement, au choix) : `ports: ["192.168.x.y:8080
 - **Sauvegarde de l'arborescence de travail** : `/data` (base + journaux + backups) est petit (< 100 Mo estimé) — la doc utilisateur (phase 6) indiquera de l'inclure dans la sauvegarde du serveur ; les fichiers audio ne sont pas sauvegardés par l'application (responsabilité de l'hôte)
 - **Mises à jour** : rebuild de l'image (`docker compose build` + `up -d`) ; les migrations de base s'appliquent au boot (doc 01 §6)
 - **Logs** : journalisation structurée (JSON) sur stdout → journal de Docker ; les logs de jobs (sacd_extract) sont aussi persistés dans `/data/jobs/<id>.log`
-- **Vérification de phase 0** : sortie internet HTTPS du conteneur vers musicbrainz.org (testée à la phase 0, doc 04 n'est pas concerné — c'est un contrôle d'infra)
+- **Sortie internet** : vérifiée phase 0 (HTTPS sortant vers musicbrainz.org opérationnel depuis le serveur)
+- **Prérequis relevé phase 0** : **Docker n'est pas installé** sur le serveur — installation à faire avant la phase 1 : `sudo apt install docker.io` (candidat 29.1.3) + ajout de `philippe` au groupe `docker`
+- **Volume USB** : le disque est un périphérique USB (fuseblk) ; si le disque est débranché, la file de jobs se met en pause (détection du volume absent) et le conteneur reste en attente plutôt qu'en échec répété
