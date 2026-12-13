@@ -2,6 +2,7 @@
 
 Phase 1 : catalogue lecture seule + recherche.
 Phase 3 : édition des métadonnées, pochettes, journal des écritures (D7).
+Phase 4 : module ISO — extraction SACD -> DSF, quarantaine, vérification (F8).
 """
 import os
 import re
@@ -11,11 +12,11 @@ from fastapi import FastAPI, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, formatage, tags
+from . import config, db, formatage, iso, tags
 from PIL import Image, UnidentifiedImageError
 import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.2.0")
+app = FastAPI(title="Music-Library-Manager", version="0.3.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
@@ -29,7 +30,7 @@ POUCHETTE_MAX = 1000  # px (cadrage D3)
 
 
 def _ctx(request, **extra):
-    return {"version": "0.2", **extra}
+    return {"version": "0.3", **extra}
 
 
 def _q(pattern: str) -> str:
@@ -542,3 +543,94 @@ def annuler_ecriture(entry_id: int):
         c.close()
         return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
     c.close()
+
+
+# ----------------------------------------------------------------------
+# Phase 4 — module ISO (F8)
+# ----------------------------------------------------------------------
+
+@app.get("/iso")
+def page_iso(request: Request):
+    c = db.connect()
+    iso.assurer_dossiers()
+    rows_iso = c.execute("SELECT * FROM iso_files ORDER BY chemin").fetchall()
+    isos = []
+    for r in rows_iso:
+        chemin_c = db.container_path(r["chemin"])
+        existe = os.path.isfile(chemin_c)
+        taille = os.path.getsize(chemin_c) if existe else r["taille"]
+        job = c.execute(
+            "SELECT statut, detail, pistes_ecrites FROM iso_jobs WHERE iso_id=? "
+            "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+        isos.append({**dict(r), "taille_actuelle": taille, "existe": existe,
+                     "job": dict(job) if job else None})
+    jobs = c.execute(
+        "SELECT j.*, f.chemin AS iso_chemin FROM iso_jobs j "
+        "JOIN iso_files f ON f.id=j.iso_id ORDER BY j.id DESC LIMIT 30").fetchall()
+    keep_iso = iso._setting(c, "keep_iso") == "1"
+    libre = iso.espace_libre()
+    rescan = iso.rescan_besoin(c)
+    c.close()
+    return templates.TemplateResponse(request, "iso.html", _ctx(
+        request, isos=isos, jobs=jobs, keep_iso=keep_iso, libre=libre, rescan=rescan))
+
+
+@app.post("/iso/demarrer")
+def iso_demarrer(chemin: str = Form(...)):
+    c = db.connect()
+    try:
+        res = iso.demarrer_extraction(c, chemin)
+        c.close()
+        if "erreur" in res:
+            return JSONResponse({"erreur": res["erreur"]}, status_code=400)
+        return JSONResponse(res)
+    except Exception as e:
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+
+
+@app.post("/iso/jobs/{job_id}/valider")
+def iso_valider(job_id: int, action: str = Form(...)):
+    return JSONResponse(iso.valider_doute(job_id, action))
+
+
+@app.post("/iso/param")
+def iso_param(keep_iso: str = Form(None), rescan_ack: str = Form(None)):
+    c = db.connect()
+    try:
+        infos = []
+        if keep_iso is not None:
+            c.execute("INSERT INTO settings (cle, valeur) VALUES ('keep_iso', ?)"
+                      " ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur",
+                      ("1" if keep_iso else "0"))
+            infos.append("paramètre « conserver les ISO » " + ("activé" if keep_iso else "désactivé"))
+        if rescan_ack:
+            from .iso import _now
+            c.execute("INSERT INTO settings (cle, valeur) VALUES ('rescan_ack', ?)"
+                      " ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur", (_now(),))
+            infos.append("rescan LMS accusé")
+        c.commit()
+        c.close()
+        return JSONResponse({"ok": True, "infos": infos})
+    except Exception as e:
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+
+
+@app.get("/api/iso/etats")
+def iso_etats():
+    c = db.connect()
+    jobs = c.execute(
+        "SELECT j.id, j.statut, j.detail, j.pistes_ecrites, f.chemin AS iso_chemin "
+        "FROM iso_jobs j JOIN iso_files f ON f.id=j.iso_id ORDER BY j.id DESC LIMIT 30").fetchall()
+    isos = c.execute(
+        "SELECT i.id, i.chemin, i.statut, i.in_depot FROM iso_files i ORDER BY i.chemin").fetchall()
+    rescan = iso.rescan_besoin(c)
+    libre = iso.espace_libre()
+    c.close()
+    return JSONResponse({
+        "jobs": [dict(j) for j in jobs],
+        "isos": [dict(i) for i in isos],
+        "rescan_besoin": rescan,
+        "espace_libre": libre,
+    })

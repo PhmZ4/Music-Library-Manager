@@ -52,3 +52,16 @@ ul.alpha a { display:inline-block; width:24px; text-align:center; background:var
 .pochette-form { margin-top:10px; }
 .pochette-form summary { cursor:pointer; color:var(--acc); }
 .pochette-form form { margin-top:8px; display:flex; flex-direction:column; gap:8px; align-items:flex-start; max-width:480px; }
+.badge.job_attente, .badge.iso_detecte { background:#1d2430; color:#9fb4d0; }
+.badge.job_en_cours { background:#2a2a14; color:#e5d97a; }
+.badge.job_verif_integrite { background:#2a2014; color:#e0b878; }
+.badge.job_validation_humaine { background:#332014; color:#f0a878; }
+.badge.job_terminee, .badge.iso_extraite, .badge.iso_conservee { background:#16241d; color:#7fd6a0; }
+.badge.job_echec { background:#241616; color:#e08a8a; }
+.badge.job_suspendue { background:#241d24; color:#b08ae0; }
+.banner { background:#1d2430; border:1px solid #33507a; color:#cfe0f5; padding:10px 14px; border-radius:8px; margin:12px 0; }
+.chemin { font-family:monospace; font-size:12px; }
+.detail { font-size:12px; color:var(--muet); max-width:340px; }
+table.iso-jobs td { vertical-align:top; }
+.inline { display:inline; }
+.muted { color:var(--muet); font-size:13px; }

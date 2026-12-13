@@ -7,6 +7,10 @@ def db_path() -> str:
     return os.environ.get("MLM_DB_PATH", "/data/mlm.db")
 
 
+def data_dir() -> str:
+    return os.environ.get("MLM_DATA_DIR", "/data")
+
+
 def music_root() -> str:
     return os.environ.get("MLM_MUSIC_ROOT", "/music")
 
@@ -29,4 +33,8 @@ def container_path(chemin: str) -> str:
 def connect() -> sqlite3.Connection:
     c = sqlite3.connect(db_path())
     c.row_factory = sqlite3.Row
+    # Table de paramètres (phase 4) : création paresseuse idempotente
+    c.execute("CREATE TABLE IF NOT EXISTS settings ("
+              " cle TEXT PRIMARY KEY, valeur TEXT NOT NULL)")
+    c.commit()
     return c
