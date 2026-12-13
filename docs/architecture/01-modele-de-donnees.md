@@ -56,6 +56,8 @@ erDiagram
         TEXT format
         INTEGER sample_rate
         INTEGER bit_depth
+        REAL lra
+        REAL lufs
         TEXT chemin
         TEXT hash
         TEXT mbid
@@ -109,6 +111,8 @@ erDiagram
 | dsd_rate | INTEGER | NULL | kHz, uniquement DSF |
 | chemin | TEXT | NOT NULL, UNIQUE | chemin absolu (source de vérité) |
 | hash | TEXT | NULL | SHA-256 tronqué (64 hex) pour les doublons (D6) — calculé par job, pas pendant le scan |
+| lra | REAL | NULL | Dynamic Range mesuré, LRA (norme R128 EBU), dB — calculé par job de mesure (décodage via `ffmpeg`, DSD→PCM inclus) |
+| lufs | REAL | NULL | Loudness intégrée (LUFS, R128), calculé par le même job que `lra` |
 | mbid | TEXT | NULL | MusicBrainz Track ID (D1) |
 | statut | TEXT | NOT NULL, CHECK IN ('ok','quarantaine','incomplet','manquant') | |
 | iso_job_id | INTEGER | FK iso_jobs, NULL | si la piste vient d'une extraction |
@@ -187,7 +191,7 @@ Une seule ligne `en_attente` ou `valide` par album à la fois (contrainte partia
 | album_id | INTEGER | FK albums, NULL | entité principale concernée |
 | track_id | INTEGER | FK tracks, NULL | (piste concernée, ex. doublon) |
 | autres_tracks | TEXT | NULL | JSON : ids des pistes de l'autre côté d'un doublon |
-| proposition | TEXT | NULL | JSON : comparaison affichée (duree, qualite, completude_tags) |
+| proposition | TEXT | NULL | JSON : comparaison affichée (format_echantillonnage, lra, lufs, duree, completude_tags) — voir spec F10/D11 |
 | action | TEXT | NULL, CHECK IN ('conserver_a','conserver_b','exclure_catalogue','corbeille','supprimer','ignorer') NULL tant que non résolue | NULL tant que non résolue |
 | cree_le | TEXT | NOT NULL | |
 | resolu_le | TEXT | NULL | horodatage de la résolution |

@@ -96,7 +96,7 @@ Règle : **aucune écriture sans appel `valider`** (cadrage F9.4). La validation
 | Méthode | Endpoint | Rôle |
 |---|---|---|
 | GET | `/api/litiges?statut=ouvert&type=doublon` | File des litiges (compteur global renvoyé dans chaque réponse d'API) |
-| GET | `/api/litiges/{id}` | Détail : description, entités, comparaison côte à côte (doublons : durée, qualité, complétude des tags) |
+| GET | `/api/litiges/{id}` | Détail : description, entités, comparaison côte à côte (doublons : **format d'échantillonnage, Dynamic Range (LRA R128)**, durée, complétude des tags) |
 | POST | `/api/litiges/{id}` | `{action: "conserver_a" \| "conserver_b" \| "exclure_catalogue" \| "corbeille" \| "ignorer", confirme: bool}` — résolution individuelle ; `corbeille` = déplacement vers `Music/_corbeille/` (jamais de purge disque par l'application) |
 
 **Doublons et orphelins** (alimente la file des litiges) :
@@ -104,6 +104,8 @@ Règle : **aucune écriture sans appel `valider`** (cadrage F9.4). La validation
 | Méthode | Endpoint | Rôle |
 |---|---|---|
 | POST | `/api/doublons/analyzer` | Job de calcul des hash (SHA-256) des pistes non hashées ; séquentiel, en arrière-plan |
+| POST | `/api/doublons/measure` | Job de mesure **LRA (R128) + loudness intégrée** des pistes concernées (décodage `ffmpeg`, DSD→PCM ; séquentiel, en arrière-plan) — alimente la comparaison des doublons (D11) |
+| POST | `/api/corbeille/purge` | Purge de `Music/_corbeille/` : **refusé (409) tant qu'un litige est ouvert** ; actif uniquement quand la file est intégralement résolue ; confirmation obligatoire (`confirme: true`) (D11) |
 | GET | `/api/doublons` | Rapport : paires de hash identiques, pistes de même titre/album en formats mixtes, images orphelines, albums sans image, fichiers manquants (D6) — crée les issues correspondantes |
 
 Règles : aucune action en masse (D6, D11) ; toute résolution est journalisée (`tag_writes` + `issues.resolu_le`) ; le compteur de litiges ouverts est visible en permanence dans la navigation (comme le compteur de quarantaine).
@@ -130,7 +132,7 @@ Le scan incrémental (F6) tourne aussi automatiquement toutes les 30 min (param�
 | Recherche | Zone + filtres, résultats groupés | `hx-get` |
 | ISO | Table des ISO : taille, statut, progression du job, boutons extraire/valider/conserver | `hx-get` auto-actualisation du job en cours (`hx-trigger="every 2s"`) |
 | Enrichissement | Vue diff côte à côte, cases par champ, score, candidates | `hx-post` valider/rejeter, rechargement de la vue |
-| Litiges | File unique : liste des litiges ouverts par type, comparaison côte à côte, action individuelle avec confirmation | `hx-post` par action, compteur global dans la navigation |
+| Litiges | File unique : liste des litiges ouverts par type, comparaison côte à côte (format d'échantillonnage, DR/LRA, durée, tags), action individuelle avec confirmation ; **bouton « Purger la corbeille » inactif tant qu'un litige est ouvert** | `hx-post` par action, compteur global dans la navigation |
 | Jobs | File, progression, logs | auto-actualisation |
 | Administration | Paramètres, boutons scan/sauvegarde, santé | formulaires classiques |
 
