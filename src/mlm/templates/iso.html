@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}ISO — Music-Library-Manager{% endblock %}
+{% block content %}
+<h1>ISO SACD</h1>
+
+{% if rescan %}
+<div class="banner">
+  <strong>Pensez à faire un rescan de Lyrion Music Server</strong> — une extraction ISO a été
+  terminée depuis le dernier rescan accusé.
+  <form method="post" action="/iso/param" class="inline">
+    <input type="hidden" name="rescan_ack" value="1">
+    <button type="submit">Rescan effectué</button>
+  </form>
+</div>
+{% endif %}
+
+<section>
+  <h2>Paramètres</h2>
+  <form method="post" action="/iso/param" class="inline">
+    <label>
+      <input type="hidden" name="keep_iso" value="{{ '1' if keep_iso else '0' }}">
+      Conserver les ISO après extraction vérifiée
+      <input type="checkbox" name="keep_iso_cb" {{ 'checked' if keep_iso else '' }}
+             onchange="this.form.keep_iso.value = this.checked ? '1' : '0'">
+    </label>
+    <button type="submit">Enregistrer</button>
+  </form>
+  <p class="muted">Sans cette option, l'ISO est supprimé automatiquement après vérification
+  d'intégrité réussie (D4). En cas de doute, la suppression est toujours reportée à une
+  validation humaine.</p>
+</section>
+
+<section>
+  <h2>Jobs d'extraction</h2>
+  {% if jobs %}
+  <table class="iso-jobs">
+    <tr><th>#</th><th>ISO</th><th>Statut</th><th>Démarré</th><th>Terminé</th><th>Pistes</th><th>Détail</th><th></th></tr>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.id }}</td>
+      <td class="chemin">{{ j.iso_chemin | replace('/media/philippe/ExtDisk/Music', '') }}</td>
+      <td><span class="badge job-{{ j.statut }}">{{ j.statut }}</span></td>
+      <td>{{ j.demarree_le or '—' }}</td>
+      <td>{{ j.terminee_le or '—' }}</td>
+      <td>{{ j.pistes_ecrites or '—' }}</td>
+      <td class="detail">{{ j.detail or '—' }}</td>
+      <td>
+        {% if j.statut == 'validation_humaine' %}
+        <form method="post" action="/iso/jobs/{{ j.id }}/valider" class="inline">
+          <button type="submit" name="action" value="supprimer_iso">Valider, supprimer l'ISO</button>
+          <button type="submit" name="action" value="conserver_iso">Conserver l'ISO</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Aucun job pour l'instant.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>ISO détectés</h2>
+  {% if isos %}
+  <table>
+    <tr><th>Chemin</th><th>Taille</th><th>Dépot</th><th>Statut</th><th>Dernier job</th><th></th></tr>
+    {% for i in isos %}
+    <tr>
+      <td class="chemin">{{ i.chemin | replace('/media/philippe/ExtDisk/Music', '') }}</td>
+      <td>{{ "%.1f" | format((i.taille_actuelle or i.taille) / 1048576) }} Mo</td>
+      <td>{{ '✓' if i.in_depot else '' }}</td>
+      <td><span class="badge iso-{{ i.statut }}">{{ i.statut }}</span></td>
+      <td>{% if i.job %}{{ i.job.statut }}{% else %}—{% endif %}</td>
+      <td>
+        {% if i.existe and i.job and i.job.statut not in ('attente', 'en_cours', 'verif_integrite') %}
+        <form method="post" action="/iso/demarrer" class="inline">
+          <input type="hidden" name="chemin" value="{{ i.chemin }}">
+          <button type="submit">Extraire</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Aucun ISO détecté. Déposez vos SACD ISO dans <code>Music/_depot_iso/</code>
+  (ou ailleurs dans l'arbre) puis relancez la détection via une ré-indexation, ou utilisez
+  l'API <code>POST /iso/demarrer</code> avec le chemin complet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Démarre une extraction (chemin hôte)</h2>
+  <form method="post" action="/iso/demarrer" class="inline">
+    <input type="text" name="chemin" placeholder="/media/philippe/ExtDisk/Music/_depot_iso/album.iso" size="70">
+    <button type="submit">Extraire</button>
+  </form>
+  <p class="muted">Vérifications automatiques : espace disque (~2,5× la taille de l'ISO),
+  reconnaissance de l'image SACD, intégrité de l'extraction (nombre de pistes vs TOC,
+  en-têtes lisibles). Les extraits arrivent dans <code>Music/_a_classer/</code> avec statut
+  quarantaine.</p>
+</section>
+
+<script>
+// Rafraîchit la page : toutes les 5 s pendant un job actif, 15 s sinon
+async function rafraichir() {
+  try {
+    const r = await fetch('/api/iso/etats');
+    const d = await r.json();
+    const actif = d.jobs && d.jobs.some(j => ['attente','en_cours','verif_integrite'].includes(j.statut));
+    if (actif) {
+      setTimeout(() => location.reload(), 5000);
+    } else {
+      setTimeout(rafraichir, 15000);
+    }
+  } catch (e) { setTimeout(rafraichir, 10000); }
+}
+rafraichir();
+</script>
+{% endblock %}
