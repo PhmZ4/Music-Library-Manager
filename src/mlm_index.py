@@ -16,7 +16,8 @@ import sys
 import time
 from pathlib import Path
 
-MUSIC_ROOT = Path("/media/philippe/ExtDisk/Music")
+# Racine de la bibliothèque : MLM_MUSIC_ROOT (conteneur : /music), sinon valeur hôte relevée phase 0
+MUSIC_ROOT = Path(os.environ.get("MLM_MUSIC_ROOT", "/media/philippe/ExtDisk/Music"))
 AUDIO_EXTS = {".flac", ".dsf", ".wav"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "mlm" / "library.db"

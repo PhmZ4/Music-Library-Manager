@@ -2,10 +2,10 @@
 # Accès : tunnel SSH recommandé (docs/architecture/03-infrastructure-docker.md §6)
 #   ssh -L 8080:127.0.0.1:8080 user@serveur  puis  http://127.0.0.1:8080
 #
-# À adapter à l'hôte :
-#   - chemin du volume musique (ex. /mnt/music)
-#   - chemin des données (ex. /opt/mlm/data)
-#   - uid du volume musique = 1000 (appuser) ou ajuster useradd dans le Dockerfile
+# Chemins hôte réels (relevés phase 0 / 1) :
+#   - musique : /media/philippe/ExtDisk/Music (USB /dev/sdb2)
+#   - données : /home/philippe/mlm/data (base en /data/mlm.db dans le conteneur)
+#   - uid musique = 1000 (philippe)
 services:
   mlm:
     build:
@@ -17,8 +17,8 @@ services:
       # Boucle locale uniquement — pas d'accès public (cadrage §2)
       - "127.0.0.1:8080:8080"
     volumes:
-      - /mnt/music:/music          # bibliothèque (RW)
-      - /opt/mlm/data:/data        # base SQLite + sauvegardes + logs de jobs
+      - /media/philippe/ExtDisk/Music:/music  # bibliothèque (RW) — relevé phase 0
+      - /home/philippe/mlm/data:/data       # base SQLite + sauvegardes + logs de jobs (réel : /opt nécessite root)
     environment:
       MLM_MUSIC_ROOT: /music
       MLM_DATA_DIR: /data
