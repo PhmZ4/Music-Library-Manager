@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Édition — {{ a.titre }} — MLM{% endblock %}
+{% block content %}
+<p><a href="/albums/{{ a.id }}">← {{ a.titre }}</a></p>
+{% if infos %}<div class="encart ok">{% for i in infos %}<p>{{ i }}</p>{% endfor %}</div>{% endif %}
+{% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+
+<h1>Édition des métadonnées — {{ a.titre }}</h1>
+
+<h2>Métadonnées d'album</h2>
+<p class="muet">Les champs d'album sont écrits dans les fichiers de toutes les pistes de l'album, puis dans la base.
+Valeur vide = champ conservé tel quel (l'effacement d'un champ passe par la piste, champ par champ).</p>
+<form method="post" action="/albums/{{ a.id }}/editer" class="grille-2">
+  <label>Titre de l'album
+    <input type="text" name="titre" value="{{ a.titre or '' }}"></label>
+  <label>Artiste
+    <input type="text" name="artiste" value="{{ art.nom if art else '' }}"></label>
+  <label>Année
+    <input type="text" name="annee" value="{{ a.annee or '' }}" placeholder="1998"></label>
+  <label>Genre
+    <input type="text" name="genre" value="{{ a.genre or '' }}"></label>
+  <div class="ligne">
+    <label class="case"><input type="checkbox" name="appliquer_aux_pistes" checked> Appliquer aux pistes de l'album</label>
+    <button type="submit">Enregistrer</button>
+  </div>
+</form>
+
+<h2>Pistes</h2>
+<p class="muet">Chaque ligne est enregistrée séparément. Toutes les écritures sont journalisées (onglet Journal).</p>
+<table>
+<thead><tr><th>#</th>{% for ch in champs_piste %}<th>{{ ch }}</th>{% endfor %}<th></th></tr></thead>
+<tbody>
+{% for t in tracks %}
+<tr>
+  <td class="num">{{ t.num_piste or '—' }}</td>
+  <form method="post" action="/pistes/{{ t.id }}/editer" class="ligne-piste">
+    <td><input type="text" name="titre" value="{{ t.titre or '' }}"></td>
+    <td><input type="text" name="num_piste" value="{{ t.num_piste or '' }}" class="etroit"></td>
+    <td><input type="text" name="num_disque" value="{{ t.num_disque or '' }}" class="etroit"></td>
+    <td><input type="text" name="annee" value="{{ t.annee or '' }}" class="etroit"></td>
+    <td><input type="text" name="genre" value="{{ t.genre or '' }}"></td>
+    <td><input type="text" name="compositeur" value="{{ t.compositeur or '' }}"></td>
+    <td><button type="submit" class="petit">OK</button></td>
+  </form>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

@@ -15,6 +15,19 @@
       <tr><td>Statut</td><td><span class="badge b-{{ a.statut }}">{{ a.statut }}</span></td></tr>
       {% if a.mbid %}<tr><td>MBID</td><td class="muet">{{ a.mbid }}</td></tr>{% endif %}
     </table>
+    <p class="actions">
+      <a class="bouton" href="/albums/{{ a.id }}/editer">Éditer les métadonnées</a>
+    </p>
+    <details class="pochette-form">
+      <summary>Changer la pochette</summary>
+      <form method="post" action="/albums/{{ a.id }}/pochette" enctype="multipart/form-data">
+        <input type="file" name="fichier" accept="image/*" required>
+        <label class="case"><input type="checkbox" name="integrer" checked> Intégrer la pochette dans les tags des pistes</label>
+        <button type="submit">Envoyer</button>
+        <p class="muet">L'image sera convertie en JPEG (max 1000 px) et nommée d'après l'album, dans son dossier.
+        L'ancienne image externe est conservée sur disque (aucune suppression automatique).</p>
+      </form>
+    </details>
   </div>
 </div>
 <h2>Pistes</h2>
