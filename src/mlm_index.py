@@ -117,8 +117,9 @@ CREATE TABLE IF NOT EXISTS enrich_candidates (
     statut TEXT NOT NULL CHECK (statut IN ('en_attente','valide','rejete','obsolete')),
     cree_le TEXT NOT NULL
 );
+-- Phase 5 : un seul candidat 'valide' par album ; plusieurs 'en_attente' permis
 CREATE UNIQUE INDEX IF NOT EXISTS idx_enrich_uniq
-    ON enrich_candidates (album_id) WHERE statut IN ('en_attente','valide');
+    ON enrich_candidates (album_id) WHERE statut='valide';
 CREATE TABLE IF NOT EXISTS issues (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL CHECK (type IN ('doublon','orphelin','quarantaine','doute_iso','anomalie')),

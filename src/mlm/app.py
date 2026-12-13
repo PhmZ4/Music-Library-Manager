@@ -6,17 +6,19 @@ Phase 4 : module ISO — extraction SACD -> DSF, quarantaine, vérification (F8)
 """
 import os
 import re
+import time
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, formatage, iso, tags
+from . import config, db, enrichissement, formatage, iso, tags
+import json
 from PIL import Image, UnidentifiedImageError
 import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.3.0")
+app = FastAPI(title="Music-Library-Manager", version="0.5.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
@@ -30,7 +32,7 @@ POUCHETTE_MAX = 1000  # px (cadrage D3)
 
 
 def _ctx(request, **extra):
-    return {"version": "0.3", **extra}
+    return {"version": "0.5", **extra}
 
 
 def _q(pattern: str) -> str:
@@ -634,3 +636,384 @@ def iso_etats():
         "rescan_besoin": rescan,
         "espace_libre": libre,
     })
+
+
+# ----------------------------------------------------------------------
+# Phase 5 — enrichissement MusicBrainz (F9, D1–D3, D11)
+# ----------------------------------------------------------------------
+
+CHAMPS_ENRICH = ["artiste", "album", "annee", "genre", "pistes", "compositeur", "pochette"]
+
+
+def _nom_artistes_dossier(dossier: str) -> str:
+    """Artiste de repli depuis la structure Music/Genre/Artiste/Album."""
+    parts = [p for p in (dossier or "").split("/") if p]
+    return parts[-2] if len(parts) >= 2 else (parts[-1] if parts else "")
+
+
+@app.get("/enrichissement")
+def enrich_liste(request: Request, filtres: str = ""):
+    c = db.connect()
+    where = ("(a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)")
+    args = []
+    if filtres == "candidats":
+        where += " AND ec.id IS NOT NULL"
+    elif filtres == "sans":
+        where += " AND ec.id IS NULL"
+    rows = c.execute(f"""
+        SELECT a.*, ar.nom AS artiste, ec.id AS cand_id, ec.mbid AS cand_mbid,
+               ec.score AS cand_score, ec.cree_le AS cand_cree
+        FROM albums a
+        LEFT JOIN artists ar ON ar.id=a.artist_id
+        LEFT JOIN enrich_candidates ec ON ec.album_id=a.id AND ec.statut='en_attente'
+        WHERE {where}
+        ORDER BY (a.statut='quarantaine') DESC, a.statut, ar.nom, a.titre
+        LIMIT 500""", args).fetchall()
+    stats = {
+        "sans": c.execute("SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
+                          " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
+                          " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
+                          " AND ec.id IS NULL").fetchone()[0],
+        "candidats": c.execute("SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
+                               " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
+                               " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
+                               " AND ec.id IS NOT NULL").fetchone()[0],
+    }
+    c.close()
+    return templates.TemplateResponse(
+        request, "enrichissement.html",
+        _ctx(request, rows=rows, filtres=filtres, s=stats, erreur=None))
+
+
+def _candidates_api(album, pistes) -> list:
+    """Recherche MusicBrainz : candidats détaillés, score, pochette (D2)."""
+    titre = album["titre"] or os.path.basename(album["dossier"])
+    artiste = None
+    if album["artist_id"]:
+        c = db.connect()
+        row = c.execute("SELECT nom FROM artists WHERE id=?", (album["artist_id"],)).fetchone()
+        c.close()
+        artiste = row["nom"] if row else None
+    if not artiste:
+        artiste = _nom_artistes_dossier(album["dossier"]) or None
+    pistes_info = [{"titre": t["titre"], "duree_ms": t["duree_ms"]} for t in pistes]
+    candidats = []
+    releases_detaillées = []
+    if album["mbid"]:
+        # MBID connu : recherche directe (D1 — re-matching fiable)
+        releases_detaillées.append(enrichissement.release_par_mbid(album["mbid"]))
+    else:
+        hits = enrichissement.rechercher_releases(artiste or "", titre)
+        # Les résultats de recherche sont partiels (pas de media/tracks) :
+        # chargement complet de chaque release candidate, dans la limite de débit.
+        for ref in hits[:enrichissement.MAX_CANDIDATS]:
+            time.sleep(enrichissement.INTERVALLE_MB)
+            try:
+                releases_detaillées.append(enrichissement.release_par_mbid(ref["id"]))
+            except enrichissement.ErreurMB:
+                continue
+    for rel in releases_detaillées:
+        cand = enrichissement.candidat_depuis_release(rel, pistes_info)
+        cand["score"] = enrichissement._score(cand, pistes_info)
+        # durée totale du candidat (affichage, précalculée Python — Jinja ne
+        # permet pas l'accumulation fiable dans une boucle)
+        cand["duree_totale_ms"] = sum((p.get("duree_ms") or 0) for p in cand["pistes"])
+        candidats.append(cand)
+    candidats.sort(key=lambda x: x["score"], reverse=True)
+    # Pochette disponible ? (les 2 meilleurs candidats seulement)
+    for cand in candidats[:enrichissement.CAA_PREMIERS]:
+        time.sleep(enrichissement.INTERVALLE_MB)
+        url = enrichissement.pochette_caa(cand["mbid"])
+        cand["pochette"] = url is not None
+        cand["pochette_url"] = url
+    return candidats
+
+
+@app.post("/enrichissement/{album_id}/rechercher")
+def enrich_rechercher(album_id: int):
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    pistes = c.execute(
+        "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
+        (album_id,)).fetchall()
+    try:
+        candidats = _candidates_api(album, pistes)
+    except enrichissement.ErreurMB as e:
+        c.close()
+        return JSONResponse({"erreur": str(e)}, status_code=502)
+    if not candidats:
+        c.close()
+        return JSONResponse(
+            {"erreur": "aucun candidat trouvé sur MusicBrainz — album laissé tel quel (D11)"})
+    # Candidats précédents : passés en 'obsolete' (pas de suppression, D11)
+    c.execute("UPDATE enrich_candidates SET statut='obsolete' WHERE album_id=? AND statut='en_attente'",
+              (album_id,))
+    for cand in candidats:
+        c.execute(
+            "INSERT INTO enrich_candidates (album_id, mbid, score, proposition, statut, cree_le)"
+            " VALUES (?,?,?,?,?,?)",
+            (album_id, cand["mbid"], cand["score"], json.dumps(cand, ensure_ascii=False),
+             "en_attente", _now()))
+    c.commit()
+    c.close()
+    return JSONResponse({"ok": True, "n": len(candidats),
+                         "meilleur": candidats[0]["score"]})
+
+
+@app.get("/enrichissement/album/{album_id}")
+def enrich_album(request: Request, album_id: int):
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    artist = (c.execute("SELECT * FROM artists WHERE id=?", (album["artist_id"],)).fetchone()
+              if album["artist_id"] else None)
+    tracks = c.execute(
+        "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
+        (album_id,)).fetchall()
+    cands = c.execute(
+        "SELECT * FROM enrich_candidates WHERE album_id=? AND statut='en_attente' ORDER BY score DESC",
+        (album_id,)).fetchall()
+    c.close()
+    data = []
+    for cr in cands:
+        d = json.loads(cr["proposition"])
+        data.append({**{k: cr[k] for k in ("id", "mbid", "score", "cree_le")}, **d})
+    return templates.TemplateResponse(
+        request, "enrichissement_album.html",
+        _ctx(request, a=album, art=artist, tracks=tracks, candidats=data,
+             champs=CHAMPS_ENRICH, infos=[], erreur=None,
+             pochette_url=(data[0]["pochette_url"] if data else None)))
+
+
+def _demande_rescan(c):
+    c.execute("INSERT INTO settings (cle, valeur) VALUES ('rescan_demande', ?)"
+              " ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur", (_now(),))
+
+
+@app.post("/enrichissement/album/{album_id}/valider")
+def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = Form([])):
+    """Validation humaine d'un candidat : écriture des champs cochés (D2/D7),
+    MBID dans les tags (D1), pochette CAA (D3), sortie de quarantaine (§9.6)."""
+    champs = set(champs) & set(CHAMPS_ENRICH)
+    if not champs:
+        return JSONResponse({"erreur": "aucun champ à appliquer"})
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    cand_row = c.execute(
+        "SELECT * FROM enrich_candidates WHERE id=? AND album_id=? AND statut='en_attente'",
+        (candidat_id, album_id)).fetchone()
+    if not cand_row:
+        c.close()
+        return JSONResponse({"erreur": "candidat introuvable (déjà validé ou rejeté ?)"}, status_code=404)
+    cand = json.loads(cand_row["proposition"])
+    tracks = c.execute(
+        "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
+        (album_id,)).fetchall()
+    infos, erreurs = [], []
+    try:
+        # --- 1) écritures fichiers : champs d'album (toutes les pistes) ---
+        vals_album = {}
+        if "artiste" in champs and cand.get("artiste"):
+            vals_album["artiste"] = cand["artiste"]
+            vals_album["albumartist"] = cand["artiste"]
+        if "album" in champs and cand.get("titre"):
+            vals_album["album"] = cand["titre"]
+        if "annee" in champs and cand.get("annee"):
+            vals_album["annee"] = cand["annee"]
+        if "genre" in champs and cand.get("genre"):
+            vals_album["genre"] = cand["genre"]
+        cand_pistes = cand.get("pistes", [])
+        for i, t in enumerate(tracks):
+            if not _chemin_ok(t["chemin"]):
+                erreurs.append(f"chemin invalide : {t['chemin']}")
+                continue
+            chemin_c = db.container_path(t["chemin"])
+            try:
+                # 1a) champs d'album
+                if vals_album:
+                    changes = tags.ecrire(chemin_c, vals_album)
+                    if changes:
+                        _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+                # 1b) champs de piste (appariement par position)
+                vals = {}
+                cp = cand_pistes[i] if i < len(cand_pistes) else None
+                if cp:
+                    if "pistes" in champs:
+                        if cp.get("titre"):
+                            vals["titre"] = cp["titre"]
+                        if cp.get("num"):
+                            vals["num_piste"] = str(cp["num"])
+                    if "compositeur" in champs and cp.get("compositeur"):
+                        vals["compositeur"] = cp["compositeur"]
+                if vals:
+                    changes = tags.ecrire(chemin_c, vals)
+                    if changes:
+                        _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+                # 1c) MBID (D1) : l'album id est toujours écrit à la validation ;
+                # le track id seulement si les pistes ont été validées (le
+                # pairing par position est alors accepté par l'utilisateur)
+                changes = tags.ecrire_mbid(
+                    chemin_c, mbid_album=cand["mbid"],
+                    mbid_piste=(cp.get("rec_mbid")
+                                if (cp and "pistes" in champs) else None))
+                if changes:
+                    _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+            except Exception as e:
+                erreurs.append(f"{os.path.basename(t['chemin'])} : {str(e)[:120]}")
+        # --- 2) base ---
+        if "artiste" in champs and cand.get("artiste") and cand["artiste"] != (
+                (c.execute("SELECT nom FROM artists WHERE id=?", (album["artist_id"],))
+                 .fetchone()["nom"] if album["artist_id"] else None)):
+            row = c.execute("SELECT id FROM artists WHERE nom=?", (cand["artiste"],)).fetchone()
+            new_id = row["id"] if row else c.execute(
+                "INSERT INTO artists (nom) VALUES (?)", (cand["artiste"],)).lastrowid
+            c.execute("UPDATE albums SET artist_id=? WHERE id=?", (new_id, album_id))
+            infos.append(f"artiste : {cand['artiste']}")
+        if "album" in champs and cand.get("titre") and cand["titre"] != album["titre"]:
+            c.execute("UPDATE albums SET titre=? WHERE id=?", (cand["titre"], album_id))
+            infos.append(f"titre : {cand['titre']}")
+        if "annee" in champs and cand.get("annee") and cand["annee"] != album["annee"]:
+            c.execute("UPDATE albums SET annee=? WHERE id=?", (cand["annee"], album_id))
+        if "genre" in champs and cand.get("genre") and cand["genre"] != album["genre"]:
+            c.execute("UPDATE albums SET genre=? WHERE id=?", (cand["genre"], album_id))
+        c.execute("UPDATE albums SET mbid=? WHERE id=?", (cand["mbid"], album_id))
+        for i, t in enumerate(tracks):
+            cp = cand_pistes[i] if i < len(cand_pistes) else None
+            sets, args2 = [], []
+            if cp:
+                if "pistes" in champs and cp.get("titre") and cp["titre"] != t["titre"]:
+                    sets.append("titre=?"); args2.append(cp["titre"])
+                if "pistes" in champs and cp.get("num") and (
+                        t["num_piste"] is None or int(cp["num"]) != t["num_piste"]):
+                    sets.append("num_piste=?"); args2.append(int(cp["num"]))
+                if "compositeur" in champs and cp.get("compositeur") and cp["compositeur"] != t["compositeur"]:
+                    sets.append("compositeur=?"); args2.append(cp["compositeur"])
+            if "annee" in champs and cand.get("annee") and cand["annee"] != t["annee"]:
+                sets.append("annee=?"); args2.append(cand["annee"])
+            if sets:
+                c.execute(f"UPDATE tracks SET {', '.join(sets)} WHERE id=?",
+                          args2 + [t["id"]])
+        if len(cand_pistes) > len(tracks):
+            infos.append(f"{len(cand_pistes) - len(tracks)} piste(s) du candidat sans fichier "
+                         f"correspondant — ignorées (aucun fichier n'est créé)")
+        # --- 3) pochette (D3) ---
+        if "pochette" in champs and cand.get("pochette_url"):
+            try:
+                data = enrichissement.telecharger_pochette(cand["pochette_url"])
+                im = Image.open(io.BytesIO(data))
+                im.load()
+                if im.width > POUCHETTE_MAX or im.height > POUCHETTE_MAX:
+                    im.thumbnail((POUCHETTE_MAX, POUCHETTE_MAX))
+                if im.mode not in ("RGB", "L"):
+                    im = im.convert("RGB")
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=90)
+                titre_actuel = (c.execute("SELECT titre FROM albums WHERE id=?", (album_id,))
+                                .fetchone()["titre"] or os.path.basename(album["dossier"]))
+                dossier = db.container_path(album["dossier"])
+                if not dossier.startswith(db.music_root().rstrip("/")) or not os.path.isdir(dossier):
+                    erreurs.append("dossier album inaccessible pour la pochette")
+                else:
+                    cible_host = os.path.join(album["dossier"], _nommer_pochette(titre_actuel))
+                    with open(db.container_path(cible_host), "wb") as f:
+                        f.write(buf.getvalue())
+                    old = c.execute("SELECT * FROM images WHERE album_id=?", (album_id,)).fetchone()
+                    if old:
+                        c.execute("UPDATE images SET chemin=?, largeur=?, hauteur=? WHERE id=?",
+                                  (cible_host, im.width, im.height, old["id"]))
+                    else:
+                        c.execute("INSERT INTO images (album_id, chemin, largeur, hauteur)"
+                                  " VALUES (?,?,?,?)", (album_id, cible_host, im.width, im.height))
+                    c.execute("UPDATE albums SET chemin_pochette=? WHERE id=?",
+                              (cible_host, album_id))
+                    _journal(c, "album", album_id, cible_host,
+                             [("pochette", None, "téléchargée (Cover Art Archive)")],
+                             source="musicbrainz")
+                    infos.append(f"pochette téléchargée (Cover Art Archive) : "
+                                 f"{os.path.basename(cible_host)}")
+            except Exception as e:
+                erreurs.append(f"pochette : {str(e)[:120]}")
+        # --- 4) statuts + sortie de quarantaine (§9.6) ---
+        was_quarantaine = album["statut"] == "quarantaine"
+        for t in tracks:
+            t2 = c.execute("SELECT * FROM tracks WHERE id=?", (t["id"],)).fetchone()
+            c.execute("UPDATE tracks SET statut=? WHERE id=?",
+                      (_statut_piste(t2["titre"], t2["num_piste"], t2["statut"]), t["id"]))
+        a2 = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+        if was_quarantaine:
+            ar2 = (c.execute("SELECT nom FROM artists WHERE id=?", (a2["artist_id"],)).fetchone()
+                   if a2["artist_id"] else None)
+            if a2["titre"] and ar2 and a2["annee"]:
+                res = enrichissement.sortir_quarantaine(c, album_id)
+                if res.get("ok"):
+                    infos += res.get("infos", [])
+                    c.execute("UPDATE albums SET statut='ok' WHERE id=?", (album_id,))
+                    c.execute("UPDATE tracks SET statut='ok' WHERE album_id=?", (album_id,))
+                elif res.get("conflit"):
+                    erreurs.append(f"conflit de destination ({res['destination']}) — "
+                                   f"album non déplacé, litige créé (reste en quarantaine)")
+                else:
+                    erreurs.append(res.get("erreur", "déplacement impossible"))
+            else:
+                erreurs.append("champs encore incomplets (titre/artiste/année) — "
+                               "l'album reste en quarantaine")
+            a2 = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+        # statut album final : les albums non quarantaine sont recalculés normalement ;
+        # les quarantaines conservent leur statut (déplacé -> ok, sinon quarantaine)
+        if not was_quarantaine or a2["statut"] == "quarantaine":
+            if not was_quarantaine:
+                c.execute("UPDATE albums SET statut=? WHERE id=?",
+                          (_statut_album(a2), album_id))
+        # --- 5) clôture (un candidat 'valide' par album : le précédent, s'il
+        # existe — re-enrichissement — passe en 'obsolete', jamais supprimé, D11)
+        c.execute("UPDATE enrich_candidates SET statut='obsolete' WHERE album_id=? AND statut='valide'",
+                  (album_id,))
+        c.execute("UPDATE enrich_candidates SET statut='valide' WHERE id=?", (candidat_id,))
+        _demande_rescan(c)
+        c.commit()
+        c.close()
+        return JSONResponse({"ok": True, "infos": infos, "erreurs": erreurs})
+    except Exception as e:
+        c.rollback()
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+
+
+
+@app.post("/enrichissement/album/{album_id}/rejeter")
+def enrich_rejeter(album_id: int):
+    c = db.connect()
+    n = c.execute(
+        "UPDATE enrich_candidates SET statut='rejete' WHERE album_id=? AND statut='en_attente'",
+        (album_id,)).rowcount
+    c.commit()
+    c.close()
+    return JSONResponse({"ok": True, "infos": [f"{n} candidat(s) rejeté(s)"]})
+
+
+@app.get("/api/enrichissement/etats")
+def enrich_etats():
+    c = db.connect()
+    stats = {
+        "sans_candidat": c.execute(
+            "SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
+            " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
+            " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
+            " AND ec.id IS NULL").fetchone()[0],
+        "avec_candidat": c.execute(
+            "SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
+            " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
+            " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
+            " AND ec.id IS NOT NULL").fetchone()[0],
+    }
+    stats["rescan_besoin"] = iso.rescan_besoin(c)
+    c.close()
+    return JSONResponse(stats)

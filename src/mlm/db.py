@@ -36,5 +36,11 @@ def connect() -> sqlite3.Connection:
     # Table de paramètres (phase 4) : création paresseuse idempotente
     c.execute("CREATE TABLE IF NOT EXISTS settings ("
               " cle TEXT PRIMARY KEY, valeur TEXT NOT NULL)")
+    # Migration phase 5 : l'index unique n'empêche que qu'un candidat 'valide'
+    # par album — plusieurs candidats 'en_attente' sont permis (F9 : matching
+    # ambigu, l'humain choisit).
+    c.execute("DROP INDEX IF EXISTS idx_enrich_uniq")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_enrich_uniq"
+              " ON enrich_candidates (album_id) WHERE statut='valide'")
     c.commit()
     return c

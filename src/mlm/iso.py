@@ -331,9 +331,11 @@ def valider_doute(job_id: int, action: str) -> dict:
 
 
 def rescan_besoin(c) -> bool:
-    """Un job terminé (extraction ou validation) depuis le dernier accusé de rescan ?"""
+    """Une modification (job ISO terminé OU enrichissement validé, setting
+    rescan_demande) depuis le dernier accusé de rescan ?"""
     row = c.execute("SELECT terminee_le FROM iso_jobs WHERE statut='terminee' ORDER BY id DESC LIMIT 1").fetchone()
-    if not row:
+    candidates = [x for x in ((row["terminee_le"] if row else None), _setting(c, "rescan_demande")) if x]
+    if not candidates:
         return False
     ack = _setting(c, "rescan_ack")
-    return ack is None or (row["terminee_le"] or "") > (ack or "")
+    return ack is None or max(candidates) > (ack or "")
