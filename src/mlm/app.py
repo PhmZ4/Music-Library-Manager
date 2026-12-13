@@ -8,17 +8,18 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request, UploadFile, File, Form
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, enrichissement, formatage, iso, tags
+from . import config, db, doublons, enrichissement, formatage, iso, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.5.0")
+app = FastAPI(title="Music-Library-Manager", version="0.6.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
@@ -32,7 +33,7 @@ POUCHETTE_MAX = 1000  # px (cadrage D3)
 
 
 def _ctx(request, **extra):
-    return {"version": "0.5", **extra}
+    return {"version": "0.6", **extra}
 
 
 def _q(pattern: str) -> str:
@@ -218,8 +219,14 @@ def recherche(request: Request, q: str = "", genre: str = "", annee: str = "", f
 
 
 @app.get("/litiges")
-def litiges(request: Request, type: str = "", statut: str = "ouvert"):
+def litiges(request: Request, type: str = "", statut: str = "ouvert", msg: str = ""):
     c = db.connect()
+    # Analyse à chaque visite : rapport à jour, issues créées (idempotent, F7→F10)
+    rapport = doublons.analyser(c)
+    ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
+    par_type = [(r[0], r[1]) for r in c.execute(
+        "SELECT type, count(*) FROM issues WHERE statut != 'resolu'"
+        " GROUP BY type ORDER BY type").fetchall()]
     where, args = [], []
     if type:
         where.append("i.type=?")
@@ -236,11 +243,117 @@ def litiges(request: Request, type: str = "", statut: str = "ouvert"):
         WHERE {' AND '.join(where) if where else '1=1'}
         ORDER BY i.type, i.cree_le
         LIMIT 2000"""
-    rows = c.execute(sql, args).fetchall()
+    rows = []
+    for r in c.execute(sql, args).fetchall():
+        d = dict(r)
+        if r["proposition"]:
+            try:
+                d["prop"] = json.loads(r["proposition"])
+            except json.JSONDecodeError:
+                d["prop"] = None
+        rows.append(d)
     types = [r[0] for r in c.execute(
         "SELECT DISTINCT type FROM issues ORDER BY type").fetchall()]
     c.close()
-    return templates.TemplateResponse(request, "litiges.html", _ctx(request, rows=rows, type=type, statut=statut, types=types))
+    jobs = doublons.dernieres_jobs()
+    jobs_actifs = [j for j in jobs if j["statut"] == "en_cours"]
+    return templates.TemplateResponse(request, "litiges.html", _ctx(
+        request, rows=rows, type=type, statut=statut, types=types, msg=msg,
+        rapport=rapport, ouverts=ouverts, par_type=par_type,
+        corbeille=doublons.corbeille_stats(), jobs=jobs, jobs_actifs=jobs_actifs))
+
+
+# ----------------------------------------------------------------------
+# Phase 6 — doublons, orphelins, corbeille (F7, D6, D11)
+# ----------------------------------------------------------------------
+
+@app.post("/doublons/hash")
+def page_doublons_hash():
+    r = doublons.lancer_hash()
+    msg = f"Job de hash lancé ({r['total']} pistes)" if r.get("ok") else f"Annulé : {r.get('erreur')}"
+    return RedirectResponse("/litiges?msg=" + quote(msg), status_code=303)
+
+
+@app.post("/litiges/{issue_id}/mesurer")
+def page_litige_mesurer(issue_id: int):
+    c = db.connect()
+    issue = c.execute("SELECT * FROM issues WHERE id=?", (issue_id,)).fetchone()
+    if not issue or not issue["proposition"]:
+        c.close()
+        return RedirectResponse("/litiges?msg=" + quote("Litige sans comparaison"), status_code=303)
+    prop = json.loads(issue["proposition"])
+    ids = [prop["a"]["id"]] + [prop["b"]["id"]]
+    c.close()
+    r = doublons.lancer_mesure(ids)
+    msg = (f"Mesure LRA lancée ({r['total']} pistes)" if r.get("ok")
+           else f"Annulée : {r.get('erreur')}")
+    return RedirectResponse("/litiges?msg=" + quote(msg), status_code=303)
+
+
+@app.post("/litiges/{issue_id}/resoudre")
+def page_litige_resoudre(issue_id: int, action: str = Form(...), cible: str = Form("a")):
+    r = doublons.resoudre(issue_id, action, cible)
+    if r.get("ok"):
+        detail = " ; ".join(r["actions_disques"]) if r["actions_disques"] else "aucune action disque"
+        msg = f"Litige {issue_id} résolu ({action}) — {detail}"
+    else:
+        msg = f"Échec : {r.get('erreur')}"
+    return RedirectResponse("/litiges?msg=" + quote(msg), status_code=303)
+
+
+@app.post("/corbeille/purge")
+def page_corbeille_purge(confirme: str = Form("")):
+    r = doublons.purger_corbeille(confirme in ("true", "1", "on"))
+    msg = r.get("message") if r.get("ok") else f"Purge refusée : {r.get('erreur')}"
+    return RedirectResponse("/litiges?msg=" + quote(msg), status_code=303)
+
+
+# --- API JSON (spec doc 02 §8) ---
+
+@app.get("/api/doublons")
+def api_doublons():
+    c = db.connect()
+    rapport = doublons.analyser(c)
+    c.close()
+    return rapport
+
+
+@app.post("/api/doublons/analyzer")
+def api_doublons_analyzer():
+    return doublons.lancer_hash()
+
+
+@app.post("/api/doublons/measure")
+def api_doublons_measure(track_ids: list = Form([])):
+    return doublons.lancer_mesure(track_ids)
+
+
+@app.post("/api/corbeille/purge")
+def api_corbeille_purge(confirme: str = Form("")):
+    r = doublons.purger_corbeille(confirme in ("true", "1", "on"))
+    if not r.get("ok"):
+        return JSONResponse(r, status_code=r.get("code", 500))
+    return r
+
+
+@app.post("/api/litiges/{issue_id}")
+def api_litige_resoudre(issue_id: int, action: str = Form(...), cible: str = Form("a")):
+    r = doublons.resoudre(issue_id, action, cible)
+    if not r.get("ok"):
+        return JSONResponse(r, status_code=r.get("code", 500))
+    return r
+
+
+@app.get("/api/doublons/etats")
+def api_doublons_etats():
+    c = db.connect()
+    ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
+    par_type = {r[0]: r[1] for r in c.execute(
+        "SELECT type, count(*) FROM issues WHERE statut != 'resolu' GROUP BY type").fetchall()}
+    c.close()
+    return {"ouverts": ouverts, "par_type": par_type,
+            "corbeille": doublons.corbeille_stats(),
+            "jobs": doublons.dernieres_jobs()}
 
 
 # ----------------------------------------------------------------------

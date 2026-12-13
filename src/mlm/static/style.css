@@ -65,3 +65,12 @@ ul.alpha a { display:inline-block; width:24px; text-align:center; background:var
 table.iso-jobs td { vertical-align:top; }
 .inline { display:inline; }
 .muted { color:var(--muet); font-size:13px; }
+.litige { background:var(--bg2); border:1px solid var(--bord); border-radius:8px; padding:14px 16px; margin:14px 0; }
+.litige h3 { margin:0 0 8px; font-size:15px; }
+.litige h3 .badge { margin-right:4px; }
+.comparaison { margin:10px 0; }
+.comparaison td:first-child { width:180px; }
+.actions-doublon { margin:10px 0 0; }
+.actions-doublon form { display:inline-block; margin:0 10px 4px 0; }
+button:disabled { opacity:.4; cursor:not-allowed; }
+.corbeille-section { margin-top:28px; border-top:1px solid var(--bord); padding-top:12px; }
