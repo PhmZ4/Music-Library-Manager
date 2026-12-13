@@ -1,0 +1,32 @@
+"""Accès à la base SQLite (lecture seule pour la phase 1)."""
+import os
+import sqlite3
+
+
+def db_path() -> str:
+    return os.environ.get("MLM_DB_PATH", "/data/mlm.db")
+
+
+def music_root() -> str:
+    return os.environ.get("MLM_MUSIC_ROOT", "/music")
+
+
+def music_host_prefix() -> str:
+    """Préfixe des chemins tels que stockés dans la base (côté hôte).
+    Permet au conteneur de les traduire vers le point de montage."""
+    return os.environ.get("MLM_MUSIC_HOST_PREFIX", music_root()).rstrip("/")
+
+
+def container_path(chemin: str) -> str:
+    """Traduit un chemin de base (préfixe hôte) en chemin local (point de montage)."""
+    prefix = music_host_prefix()
+    root = music_root().rstrip("/")
+    if chemin == prefix or chemin.startswith(prefix + "/"):
+        return root + chemin[len(prefix):]
+    return chemin
+
+
+def connect() -> sqlite3.Connection:
+    c = sqlite3.connect(db_path())
+    c.row_factory = sqlite3.Row
+    return c

@@ -21,6 +21,7 @@ services:
       - /home/philippe/mlm/data:/data       # base SQLite + sauvegardes + logs de jobs (réel : /opt nécessite root)
     environment:
       MLM_MUSIC_ROOT: /music
+      MLM_MUSIC_HOST_PREFIX: /media/philippe/ExtDisk/Music
       MLM_DATA_DIR: /data
       MLM_DB_PATH: /data/mlm.db
       MLM_USER_AGENT: "Music-Library-Manager/1.0 (usage non commercial)"

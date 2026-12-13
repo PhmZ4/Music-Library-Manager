@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Litiges — MLM{% endblock %}
+{% block content %}
+<h1>Litiges</h1>
+<form method="get" class="filtre">
+  <select name="type">{% for t in types %}<option value="{{ t }}" {% if t == type %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+  <select name="statut">
+    <option value="ouvert" {% if statut == 'ouvert' %}selected{% endif %}>ouverts</option>
+    <option value="en_cours" {% if statut == 'en_cours' %}selected{% endif %}>en cours</option>
+    <option value="resolu" {% if statut == 'resolu' %}selected{% endif %}>résolus</option>
+  </select>
+  <button type="submit">Filtrer</button>
+</form>
+<table>
+<thead><tr><th>Type</th><th>Description</th><th>Album / piste</th><th>Proposition</th><th>Statut</th></tr></thead>
+<tbody>
+{% for i in rows %}
+<tr>
+  <td>{{ i.type }}</td>
+  <td>{{ i.description }}{% if i.piste_titre %} <small class="muet">({{ i.piste_titre }})</small>{% endif %}</td>
+  <td>{% if i.album_titre %}<a href="/albums/{{ i.album_id }}">{{ i.album_titre }}</a>{% if i.artiste %} <small class="muet">{{ i.artiste }}</small>{% endif %}{% else %}—{% endif %}</td>
+  <td class="muet">{{ i.proposition or "" }}</td>
+  <td><span class="badge b-{{ i.statut }}">{{ i.statut }}</span></td>
+</tr>
+{% else %}
+<tr><td colspan="5" class="muet">Aucun litige.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p class="muet">{{ rows | length }} litige(s) affichés. Phase 1 : lecture seule — la résolution sera activée à la phase 6.</p>
+{% endblock %}
