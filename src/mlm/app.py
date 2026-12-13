@@ -117,12 +117,11 @@ def page_album(request: Request, album_id: int):
 @app.get("/pochettes/{image_id}")
 def pochette(image_id: int):
     c = db.connect()
-    row = c.execute("SELECT i.*, a.dossier FROM images i JOIN albums a ON a.id=i.album_id WHERE i.id=?",
-                    (image_id,)).fetchone()
+    row = c.execute("SELECT i.chemin FROM images i WHERE i.id=?", (image_id,)).fetchone()
     c.close()
     if not row:
         return JSONResponse({"erreur": "pochette introuvable"}, status_code=404)
-    chemin = row["chemin"]
+    chemin = db.container_path(row["chemin"])
     root = db.music_root().rstrip("/")
     if not (chemin == root or chemin.startswith(root + "/")) or not os.path.isfile(chemin):
         return JSONResponse({"erreur": "fichier inaccessible"}, status_code=404)
