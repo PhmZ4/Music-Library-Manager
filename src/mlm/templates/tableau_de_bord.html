@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Tableau de bord — MLM{% endblock %}
+{% block content %}
+<h1>Tableau de bord</h1>
+<div class="cartes">
+  <div class="carte"><span class="grand">{{ s.pistes | intcomma }}</span><label>pistes</label></div>
+  <div class="carte"><span class="grand">{{ s.albums }}</span><label>albums</label></div>
+  <div class="carte"><span class="grand">{{ s.artistes }}</span><label>artistes</label></div>
+  <div class="carte"><span class="grand">{{ s.pochettes }}</span><label>pochettes</label></div>
+  <div class="carte"><span class="grand">{{ s.genres }}</span><label>genres</label></div>
+  <div class="carte"><span class="grand {{ 'alerte' if s.litiges_ouverts else '' }}">{{ s.litiges_ouverts }}</span><label>litiges ouverts</label></div>
+</div>
+<div class="colonnes">
+  <section>
+    <h2>Par format</h2>
+    <table><tbody>
+    {% for f, n in s.par_format.items() %}<tr><td>{{ f }}</td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody></table>
+  </section>
+  <section>
+    <h2>Albums par statut</h2>
+    <table><tbody>
+    {% for st, n in s.albums_par_statut.items() %}<tr><td><span class="badge b-{{ st }}">{{ st }}</span></td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody></table>
+  </section>
+  <section>
+    <h2>Litiges ouverts</h2>
+    {% if s.litiges_par_type %}
+    <table><tbody>
+    {% for t, n in s.litiges_par_type.items() %}<tr><td>{{ t }}</td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}<p>Aucun litige ouvert.</p>{% endif %}
+    <p><a href="/litiges">Voir la liste des litiges →</a></p>
+  </section>
+</div>
+{% endblock %}

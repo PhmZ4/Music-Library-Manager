@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ a.titre }} — MLM{% endblock %}
+{% block content %}
+<p><a href="/artistes/{{ a.artist_id }}">← {{ art.nom if art else "Artiste" }}</a></p>
+<div class="album">
+  {% if img %}<img src="/pochettes/{{ img.id }}" alt="Pochette de {{ a.titre }}">{% endif %}
+  <div>
+    <h1>{{ a.titre }}</h1>
+    <p><a href="/artistes/{{ a.artist_id }}">{{ art.nom if art else "?" }}</a></p>
+    <table class="meta">
+      <tr><td>Année</td><td>{{ a.annee or "—" }}</td></tr>
+      <tr><td>Genre</td><td>{{ a.genre or "—" }}</td></tr>
+      <tr><td>Pistes</td><td>{{ a.n_pistes }}</td></tr>
+      <tr><td>Durée</td><td>{{ (a.duree_totale or 0) | duree_totale }}</td></tr>
+      <tr><td>Statut</td><td><span class="badge b-{{ a.statut }}">{{ a.statut }}</span></td></tr>
+      {% if a.mbid %}<tr><td>MBID</td><td class="muet">{{ a.mbid }}</td></tr>{% endif %}
+    </table>
+  </div>
+</div>
+<h2>Pistes</h2>
+<table>
+<thead><tr><th>#</th><th>Titre</th><th>Format</th><th>Durée</th><th>Statut</th></tr></thead>
+<tbody>
+{% for t in tracks %}
+<tr>
+  <td class="num">{{ t.num_piste or "—" }}</td>
+  <td>{{ t.titre or "(sans titre)" }}</td>
+  <td class="muet">{{ t.format | format_audio(t.sample_rate, t.bit_depth, t.dsd_rate) }}</td>
+  <td class="num">{{ t.duree_ms | duree }}</td>
+  <td>{% if t.statut != 'ok' %}<span class="badge b-{{ t.statut }}">{{ t.statut }}</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

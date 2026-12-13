@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ a.nom }} — MLM{% endblock %}
+{% block content %}
+<p><a href="/artistes">← Artistes</a></p>
+<h1>{{ a.nom }}</h1>
+{% if alias %}<p class="muet">Alias : {{ alias | map(attribute='nom') | join(', ') }}</p>{% endif %}
+<table>
+{% for al in albums %}
+<tr>
+  <td class="num">{{ al.annee or "—" }}</td>
+  <td>
+    {% if al.a_pochette or al.chemin_pochette %}<span class="badge b-ok">pochette</span> {% endif %}
+    <a href="/albums/{{ al.id }}">{{ al.titre }}</a>
+  </td>
+  <td class="muet">{{ al.genre or "" }}</td>
+  <td class="num">{{ al.n_pistes }}</td>
+  <td><span class="badge b-{{ al.statut }}">{{ al.statut }}</span></td>
+</tr>
+{% endfor %}
+</table>
+{% endblock %}

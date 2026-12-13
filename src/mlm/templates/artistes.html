@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Artistes — MLM{% endblock %}
+{% block content %}
+<h1>Artistes</h1>
+<form method="get" class="filtre"><input type="text" name="q" value="{{ q }}" placeholder="Filtrer par nom…" autofocus></form>
+<ul class="alpha">
+  {% for ini, id in initiales %}<li><a href="#" onclick="document.getElementById('a-{{ ini | replace('#','h') }}').scrollIntoView();return false">{{ ini }}</a></li>{% endfor %}
+</ul>
+<table>
+{% for r in rows %}
+<tr>
+  <td><a href="/artistes/{{ r.id }}">{{ r.nom }}</a>{% if r.n_alias %} <small class="muet">+{{ r.n_alias }} alias</small>{% endif %}</td>
+  <td class="num">{{ r.n_albums }}</td>
+</tr>
+{% endfor %}
+</table>
+<p class="muet">{{ rows | length }} artistes affichés.</p>
+{% endblock %}
