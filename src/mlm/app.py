@@ -1,29 +1,77 @@
-"""Music-Library-Manager — application FastAPI (phase 1 : catalogue lecture seule + recherche)."""
+"""Music-Library-Manager — application FastAPI.
+
+Phase 1 : catalogue lecture seule + recherche.
+Phase 3 : édition des métadonnées, pochettes, journal des écritures (D7).
+"""
 import os
 import re
+from datetime import datetime, timezone
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, formatage
+from . import config, db, formatage, tags
+from PIL import Image, UnidentifiedImageError
+import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.1.0")
+app = FastAPI(title="Music-Library-Manager", version="0.2.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
 templates.env.filters["duree_totale"] = formatage.duree_totale
 templates.env.filters["format_audio"] = lambda v, sr, bd, dsd: formatage.format_audio(v, sr, bd, dsd)
 
+CHAMPS_PISTE = ["titre", "num_piste", "num_disque", "annee", "genre", "compositeur"]
+CHAMPS_ALBUM = ["titre", "artiste", "annee", "genre"]
+
+POUCHETTE_MAX = 1000  # px (cadrage D3)
+
 
 def _ctx(request, **extra):
-    return {"version": "0.1", **extra}
+    return {"version": "0.2", **extra}
 
 
 def _q(pattern: str) -> str:
     """Filtre sécurisé pour LIKE."""
     return re.sub(r"[%_]", "", pattern)
 
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _chemin_ok(chemin: str) -> bool:
+    """Le chemin stocké (préfixe hôte) est-il dans la racine de la bibliothèque ?"""
+    prefix = db.music_host_prefix()
+    return chemin == prefix or chemin.startswith(prefix + "/")
+
+
+def _journal(c, entite_type: str, entite_id: int, chemin: str, changements: list, source: str = "manuel"):
+    """Journalise les changements (D7) : une ligne par champ par fichier."""
+    for champ, ancienne, nouvelle in changements:
+        c.execute(
+            "INSERT INTO tag_writes (quand, entite_type, entite_id, champ, ancienne_valeur,"
+            " nouvelle_valeur, source, chemin_fichier) VALUES (?,?,?,?,?,?,?,?)",
+            (_now(), entite_type, entite_id, champ, ancienne, nouvelle, source, chemin),
+        )
+
+
+def _statut_piste(titre, num_piste, statut_actuel) -> str:
+    if statut_actuel == "quarantaine":
+        return "quarantaine"
+    return "ok" if (titre and num_piste is not None) else "incomplet"
+
+
+def _statut_album(album_row) -> str:
+    if album_row["statut"] == "quarantaine":
+        return "quarantaine"
+    return "ok" if (album_row["titre"] and album_row["artist_id"] and album_row["annee"]) else "incomplet"
+
+
+# ----------------------------------------------------------------------
+# API
+# ----------------------------------------------------------------------
 
 @app.get("/api/admin/sante")
 def sante():
@@ -37,6 +85,10 @@ def sante():
     c.close()
     return JSONResponse(data)
 
+
+# ----------------------------------------------------------------------
+# Pages catalogue (phase 1)
+# ----------------------------------------------------------------------
 
 @app.get("/")
 def tableau_de_bord(request: Request):
@@ -56,6 +108,7 @@ def tableau_de_bord(request: Request):
     stats["pochettes"] = c.execute(
         "SELECT count(*) FROM albums a WHERE a.chemin_pochette IS NOT NULL").fetchone()[0]
     stats["genres"] = c.execute("SELECT count(DISTINCT genre) FROM albums WHERE genre IS NOT NULL AND genre != ''").fetchone()[0]
+    stats["ecritures_tags"] = c.execute("SELECT count(*) FROM tag_writes").fetchone()[0]
     c.close()
     return templates.TemplateResponse(request, "tableau_de_bord.html", _ctx(request, s=stats))
 
@@ -72,7 +125,6 @@ def liste_artistes(request: Request, q: str = ""):
         rows = c.execute(
             "SELECT a.*, (SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias "
             "FROM artists a ORDER BY a.nom LIMIT 1100").fetchall()
-    # Index alphabétique
     initiales = []
     for r in rows:
         ini = (r["nom"][:1] or "#").upper()
@@ -186,3 +238,307 @@ def litiges(request: Request, type: str = "", statut: str = "ouvert"):
         "SELECT DISTINCT type FROM issues ORDER BY type").fetchall()]
     c.close()
     return templates.TemplateResponse(request, "litiges.html", _ctx(request, rows=rows, type=type, statut=statut, types=types))
+
+
+# ----------------------------------------------------------------------
+# Phase 3 — édition des métadonnées
+# ----------------------------------------------------------------------
+
+@app.get("/albums/{album_id}/editer")
+def page_edition_album(request: Request, album_id: int):
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    artist = c.execute("SELECT * FROM artists WHERE id=?", (album["artist_id"],)).fetchone()
+    tracks = c.execute(
+        "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
+        (album_id,)).fetchall()
+    c.close()
+    return templates.TemplateResponse(
+        request, "editer_album.html",
+        _ctx(request, a=album, art=artist, tracks=tracks, champs_piste=CHAMPS_PISTE, erreur=None, infos=[]))
+
+
+@app.post("/albums/{album_id}/editer")
+def editer_album(album_id: int,
+                 titre: str = Form(""), artiste: str = Form(""), annee: str = Form(""),
+                 genre: str = Form(""), appliquer_aux_pistes: str = Form("on")):
+    """Édition des métadonnées d'album : écriture dans les fichiers + base + journal.
+
+    Le titre/année/genre (et l'artiste si modifié) sont écrits dans les tags de toutes
+    les pistes de l'album, puis la ligne de l'album est mise à jour dans la base.
+    """
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    erreurs = []
+    # champs vides = conservés tels quels ; seuls les champs saisis sont écrits
+    album_vals = {}
+    if titre:
+        album_vals["album"] = titre
+    if annee:
+        album_vals["annee"] = annee
+    if genre:
+        album_vals["genre"] = genre
+    artiste_new = (artiste or "").strip() or None
+    if artiste_new and artiste_new != (album["artist_id"] and c.execute(
+            "SELECT nom FROM artists WHERE id=?", (album["artist_id"],)).fetchone()["nom"]):
+        album_vals["artiste"] = artiste_new
+        album_vals["albumartist"] = artiste_new
+    try:
+        # 1) Fichiers : appliquer aux tags de toutes les pistes de l'album
+        n_ok = n_err = 0
+        if appliquer_aux_pistes and album_vals:
+            tracks = c.execute("SELECT * FROM tracks WHERE album_id=?", (album_id,)).fetchall()
+            for t in tracks:
+                if not _chemin_ok(t["chemin"]):
+                    erreurs.append(f"chemin invalide : {t['chemin']}")
+                    n_err += 1
+                    continue
+                try:
+                    changes = tags.ecrire(db.container_path(t["chemin"]), album_vals)
+                    if changes:
+                        _journal(c, "piste", t["id"], t["chemin"], changes)
+                    n_ok += 1
+                except Exception as e:
+                    erreurs.append(f"{os.path.basename(t['chemin'])} : {str(e)[:120]}")
+                    n_err += 1
+        # 2) Base : ligne album
+        if titre and titre != album["titre"]:
+            c.execute("UPDATE albums SET titre=? WHERE id=?", (titre, album_id))
+        if (annee or None) != (album["annee"] or None):
+            c.execute("UPDATE albums SET annee=? WHERE id=?", (annee or None, album_id))
+        if (genre or None) != (album["genre"] or None):
+            c.execute("UPDATE albums SET genre=? WHERE id=?", (genre or None, album_id))
+        if artiste_new:
+            row = c.execute("SELECT id FROM artists WHERE nom=?", (artiste_new,)).fetchone()
+            new_artist_id = row["id"] if row else c.execute(
+                "INSERT INTO artists (nom) VALUES (?)", (artiste_new,)).lastrowid
+            if new_artist_id != album["artist_id"]:
+                c.execute("UPDATE albums SET artist_id=? WHERE id=?", (new_artist_id, album_id))
+        # 3) Base : statut album recalculé
+        updated_album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+        c.execute("UPDATE albums SET statut=? WHERE id=?", (_statut_album(updated_album), album_id))
+        c.commit()
+    except Exception as e:
+        c.rollback()
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+    c.close()
+    return JSONResponse({"erreurs": erreurs,
+                         "fichiers_ok": n_ok, "fichiers_erreur": n_err}, status_code=200)
+
+
+@app.post("/pistes/{track_id}/editer")
+def editer_piste(track_id: int,
+                 titre: str = Form(""), num_piste: str = Form(""), num_disque: str = Form(""),
+                 annee: str = Form(""), genre: str = Form(""), compositeur: str = Form("")):
+    """Édition d'une piste : écriture du fichier + base + journal."""
+    c = db.connect()
+    t = c.execute("SELECT * FROM tracks WHERE id=?", (track_id,)).fetchone()
+    if not t:
+        c.close()
+        return JSONResponse({"erreur": "piste introuvable"}, status_code=404)
+    # champs vides = conservés tels quels ; seuls les champs saisis sont écrits
+    valeurs = {}
+    for champ in CHAMPS_PISTE:
+        if locals().get(champ):
+            valeurs[champ] = locals()[champ]
+    try:
+        if not _chemin_ok(t["chemin"]):
+            return JSONResponse({"erreur": "chemin invalide"}, status_code=400)
+        changes = tags.ecrire(db.container_path(t["chemin"]), valeurs)
+        if changes:
+            _journal(c, "piste", t["id"], t["chemin"], changes)
+        # Base (uniquement les champs saisis)
+        for champ, nv in valeurs.items():
+            actuelle = t[champ] if t[champ] is not None else None
+            if champ in ("num_piste", "num_disque"):
+                if actuelle is None or int(nv) != actuelle:
+                    c.execute(f"UPDATE tracks SET {champ}=? WHERE id=?", (int(nv), track_id))
+            elif nv != actuelle:
+                c.execute(f"UPDATE tracks SET {champ}=? WHERE id=?", (nv, track_id))
+        # Statut piste
+        titre_new = titre or t["titre"]
+        num_new = int(num_piste) if num_piste.isdigit() else t["num_piste"]
+        c.execute("UPDATE tracks SET statut=? WHERE id=?", (_statut_piste(titre_new, num_new, t["statut"]), track_id))
+        # Statut album (si le titre de piste manquait)
+        a = c.execute("SELECT * FROM albums WHERE id=?", (t["album_id"],)).fetchone()
+        if a:
+            c.execute("UPDATE albums SET statut=? WHERE id=?", (_statut_album(a), t["album_id"]))
+        c.commit()
+        return JSONResponse({"ok": True, "changements": [list(x) for x in changes]})
+    except Exception as e:
+        c.rollback()
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+    c.close()
+
+
+# ----------------------------------------------------------------------
+# Phase 3 — pochettes
+# ----------------------------------------------------------------------
+
+def _nommer_pochette(nom_album: str) -> str:
+    """Nom de fichier d'une pochette : nom de l'album normalisé + .jpg (convention D3)."""
+    nom = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", nom_album).strip().replace("  ", " ")
+    return (nom or "pochette") + ".jpg"
+
+
+@app.post("/albums/{album_id}/pochette")
+def remplacer_pochette(album_id: int,
+                       fichier: UploadFile = File(None),
+                       integrer: str = Form("on")):
+    """Remplace la pochette externe de l'album (JPEG ~1000 px, nommée d'après l'album, D3).
+
+    Si `integrer` est coché : la pochette est aussi intégrée dans les tags
+    (block picture FLAC / frame APIC DSF-WAV) de toutes les pistes de l'album.
+    """
+    c = db.connect()
+    album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+    if fichier is None:
+        c.close()
+        return JSONResponse({"erreur": "aucun fichier envoyé"}, status_code=400)
+    data = fichier.file.read()
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except (UnidentifiedImageError, OSError):
+        c.close()
+        return JSONResponse({"erreur": "fichier image non reconnu"}, status_code=400)
+    # Normalisation : JPEG, max 1000 px
+    if im.width > POUCHETTE_MAX or im.height > POUCHETTE_MAX:
+        im.thumbnail((POUCHETTE_MAX, POUCHETTE_MAX))
+    if im.mode not in ("RGB", "L"):
+        im = im.convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=90)
+    jpeg = buf.getvalue()
+
+    # Le fichier est écrit dans l'espace conteneur ; la base stocke le préfixe hôte
+    dossier = db.container_path(album["dossier"])
+    if not dossier.startswith(db.music_root().rstrip("/")) or not os.path.isdir(dossier):
+        c.close()
+        return JSONResponse({"erreur": "dossier album inaccessible"}, status_code=400)
+    cible_host = os.path.join(album["dossier"], _nommer_pochette(album["titre"] or os.path.basename(album["dossier"])))
+    cible = db.container_path(cible_host)
+    try:
+        with open(cible, "wb") as f:
+            f.write(jpeg)
+    except OSError as e:
+        c.close()
+        return JSONResponse({"erreur": f"écriture échouée : {str(e)[:120]}"}, status_code=500)
+
+    # Base : remplacer l'image (l'ancienne image externe reste sur disque : pas de suppression, D11)
+    old_img = c.execute("SELECT * FROM images WHERE album_id=?", (album_id,)).fetchone()
+    if old_img:
+        c.execute("UPDATE images SET chemin=?, largeur=?, hauteur=? WHERE id=?",
+                  (cible_host, im.width, im.height, old_img["id"]))
+    else:
+        c.execute("INSERT INTO images (album_id, chemin, largeur, hauteur) VALUES (?,?,?,?)",
+                  (album_id, cible_host, im.width, im.height))
+    c.execute("UPDATE albums SET chemin_pochette=? WHERE id=?", (cible_host, album_id))
+    infos = [f"pochette remplacée : {os.path.basename(cible_host)}"]
+
+    # Intégration dans les tags des pistes
+    if integrer:
+        tracks = c.execute("SELECT * FROM tracks WHERE album_id=?", (album_id,)).fetchall()
+        n_ok = n_err = 0
+        for t in tracks:
+            try:
+                tags.pochette_integrer(db.container_path(t["chemin"]), jpeg, "image/jpeg")
+                _journal(c, "piste", t["id"], t["chemin"], [("pochette", None, "intégrée")])
+                n_ok += 1
+            except Exception as e:
+                infos.append(f"{os.path.basename(t['chemin'])} : intégration échouée ({str(e)[:80]})")
+                n_err += 1
+        infos.append(f"intégrée dans {n_ok} pistes" + (f", {n_err} échecs" if n_err else ""))
+    c.commit()
+    c.close()
+    return JSONResponse({"ok": True, "infos": infos})
+
+
+# ----------------------------------------------------------------------
+# Phase 3 — journal des écritures (D7)
+# ----------------------------------------------------------------------
+
+@app.get("/journal")
+def journal(request: Request, source: str = "", entite_type: str = "", q: str = "", limit: int = 300):
+    c = db.connect()
+    where, args = ["1=1"], []
+    if source:
+        where.append("tw.source=?")
+        args.append(source)
+    if entite_type:
+        where.append("tw.entite_type=?")
+        args.append(entite_type)
+    if q:
+        where.append("(tw.champ LIKE ? OR tw.ancienne_valeur LIKE ? OR tw.nouvelle_valeur LIKE ? OR tw.chemin_fichier LIKE ?)")
+        args += [f"%{_q(q)}%"] * 4
+    sql = f"""
+        SELECT tw.*, a.titre AS album_titre, t.titre AS piste_titre, t.album_id AS t_album_id
+        FROM tag_writes tw
+        LEFT JOIN albums a ON a.id = tw.entite_id AND tw.entite_type='album'
+        LEFT JOIN tracks t ON t.id = tw.entite_id AND tw.entite_type='piste'
+        WHERE {' AND '.join(where)}
+        ORDER BY tw.id DESC
+        LIMIT ?"""
+    rows = c.execute(sql, args + [max(1, min(limit, 2000))]).fetchall()
+    total = c.execute(f"SELECT count(*) FROM tag_writes tw WHERE {' AND '.join(where)}", args).fetchone()[0]
+    c.close()
+    return templates.TemplateResponse(request, "journal.html",
+                                      _ctx(request, rows=rows, source=source, entite_type=entite_type, q=q, total=total))
+
+
+@app.post("/journal/annuler/{entry_id}")
+def annuler_ecriture(entry_id: int):
+    """Rétablit la valeur précédente d'une écriture journalisée.
+
+    L'annulation elle-même est journalisée (source 'manuel') : l'historique est complet.
+    """
+    c = db.connect()
+    entry = c.execute("SELECT * FROM tag_writes WHERE id=?", (entry_id,)).fetchone()
+    if not entry:
+        c.close()
+        return JSONResponse({"erreur": "écriture introuvable"}, status_code=404)
+    if entry["champ"] == "pochette":
+        c.close()
+        return JSONResponse({"erreur": "annulation non supportée pour l'intégration de pochette (réintégrez l'ancienne pochette)"}, status_code=400)
+    try:
+        if not _chemin_ok(entry["chemin_fichier"]):
+            return JSONResponse({"erreur": "chemin invalide"}, status_code=400)
+        champ = entry["champ"]
+        if champ in CHAMPS_PISTE:
+            values = {champ: entry["ancienne_valeur"]}
+            changes = tags.ecrire(db.container_path(entry["chemin_fichier"]), values)
+        else:
+            c.close()
+            return JSONResponse({"erreur": f"champ non annulable : {champ}"}, status_code=400)
+        _journal(c, "piste", entry["entite_id"], entry["chemin_fichier"], changes, source="manuel")
+        # Base
+        if changes:
+            if champ == "titre":
+                c.execute("UPDATE tracks SET titre=? WHERE id=?", (entry["ancienne_valeur"], entry["entite_id"]))
+            elif champ in ("annee", "genre", "compositeur"):
+                c.execute(f"UPDATE tracks SET {champ}=? WHERE id=?", (entry["ancienne_valeur"], entry["entite_id"]))
+            elif champ in ("num_piste", "num_disque"):
+                v = int(entry["ancienne_valeur"]) if entry["ancienne_valeur"] else None
+                c.execute(f"UPDATE tracks SET {champ}=? WHERE id=?", (v, entry["entite_id"]))
+        t = c.execute("SELECT * FROM tracks WHERE id=?", (entry["entite_id"],)).fetchone()
+        if t:
+            c.execute("UPDATE tracks SET statut=? WHERE id=?",
+                      (_statut_piste(t["titre"], t["num_piste"], t["statut"]), t["id"]))
+        c.commit()
+        return JSONResponse({"ok": True, "infos": [f"rétabli : {champ} -> {entry['ancienne_valeur'] or '(supprimé)'}"]})
+    except Exception as e:
+        c.rollback()
+        c.close()
+        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+    c.close()

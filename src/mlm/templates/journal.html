@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Journal des écritures — MLM{% endblock %}
+{% block content %}
+<h1>Journal des écritures de tags</h1>
+<p class="muet">{{ total }} écritures — chaque modification de fichier est tracée (valeur précédente -> nouvelle).
+L'annulation rétablit la valeur précédente et est elle-même journalisée.</p>
+
+<form method="get" action="/journal" class="filtres">
+  <input type="text" name="q" value="{{ q }}" placeholder="rechercher (champ, valeur, fichier)">
+  <select name="source">
+    <option value="">toutes sources</option>
+    <option value="manuel" {% if source=='manuel' %}selected{% endif %}>manuel</option>
+    <option value="musicbrainz" {% if source=='musicbrainz' %}selected{% endif %}>musicbrainz</option>
+    <option value="import" {% if source=='import' %}selected{% endif %}>import</option>
+  </select>
+  <select name="entite_type">
+    <option value="">toutes entités</option>
+    <option value="piste" {% if entite_type=='piste' %}selected{% endif %}>piste</option>
+    <option value="album" {% if entite_type=='album' %}selected{% endif %}>album</option>
+  </select>
+  <button type="submit">Filtrer</button>
+</form>
+
+<table>
+<thead><tr><th>Quand (UTC)</th><th>Entité</th><th>Champ</th><th>Avant</th><th>Après</th><th>Source</th><th>Fichier</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td class="muet">{{ r.quand }}</td>
+  <td>{% if r.entite_type=='piste' %}piste {{ r.piste_titre or r.entite_id }}{% if r.t_album_id %} <span class="muet">(<a href="/albums/{{ r.t_album_id }}">album</a>)</span>{% endif %}{% else %}<a href="/albums/{{ r.entite_id }}">album {{ r.album_titre or r.entite_id }}</a>{% endif %}</td>
+  <td>{{ r.champ }}</td>
+  <td class="muet">{{ r.ancienne_valeur or '—' }}</td>
+  <td>{{ r.nouvelle_valeur or '—' }}</td>
+  <td class="muet">{{ r.source }}</td>
+  <td class="muet petit">{{ r.chemin_fichier }}</td>
+  <td>{% if r.champ != 'pochette' %}<form method="post" action="/journal/annuler/{{ r.id }}" onsubmit="return confirm('Rétablir la valeur précédente ?');">
+    <button type="submit" class="petit annuler">Annuler</button></form>{% endif %}</td>
+</tr>
+{% else %}
+<tr><td colspan="8" class="muet">Aucune écriture journalisée.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}
