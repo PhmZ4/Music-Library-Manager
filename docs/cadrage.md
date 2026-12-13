@@ -52,7 +52,7 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 | D8 | Politique de tags WAV | Hypothèse retenue : écriture en chunk ID3v2 ; BEXT utilisé seulement s'il existe déjà. L'audit d'un échantillon en phase 0 confirme ou corrige |
 | D9 | Détection des ISO | Couvre tout l'arbre `Music/` + dossier de dépôt dédié `Music/_depot_iso/` pour les nouveaux ISO à extraire ; après extraction, l'ISO est traité comme les autres (supprimé ou conservé selon D4) et le dossier de dépôt reste vide |
 | D10 | Rescan LMS | Manuel, à la charge de l'utilisateur ; aucune automatisation dans ce périmètre. L'API LMS est une **extension future possible**, hors périmètre |
-| D11 | Suppression de fichiers | **Aucune suppression sans validation humaine** : l'application propose (exclure du catalogue, déplacer vers une corbeille, supprimer), l'utilisateur tranche un à un dans la vue des litiges (F10). Les doublons sont résolus en gardant la meilleure version, choisie par l'utilisateur (comparaison affichée : durée, qualité, complétude des tags) |
+| D11 | Suppression de fichiers | **Aucune suppression sans validation humaine** : l'application propose (exclure du catalogue, déplacer vers une corbeille, supprimer), l'utilisateur tranche un à un dans la vue des litiges (F10). Les doublons sont résolus en gardant la meilleure version, choisie par l'utilisateur (comparaison affichée : **format d'échantillonnage, Dynamic Range mesuré (LRA R128),** durée, complétude des tags) |
 
 ## 5. Architecture
 
@@ -113,13 +113,13 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 Principe directeur (D11) : **tout ce qui demande une décision humaine est regroupé dans une file unique de litiges**, et **aucune suppression de fichier n'est exécutée sans validation**.
 
 1. **Types de litiges** :
-   - **Doublons** : pistes dupliquées (hash exact, formats mixtes) ; comparaison côte à côte affichée (durée, qualité, complétude des tags) et choix de la version à conserver ; l'autre passe en corbeille ou reste en place selon décision
+   - **Doublons** : pistes dupliquées (hash exact, formats mixtes) ; comparaison côte à côte affichée — **format d'échantillonnage (fréquence, profondeur, DSD/PCM), Dynamic Range mesuré (LRA, norme R128 EBU),** durée, complétude des tags — et choix de la version à conserver ; l'autre passe en corbeille ou reste en place selon décision
    - **Orphelins** : images sans album, pistes sans album, fichiers inclassables
    - **En attente de classement** : albums en quarantaine (`Music/_a_classer/`)
    - **Doutes d'extraction ISO** : vérification d'intégrité incomplète ou ambigue (D4)
    - **Anomalies d'indexation** : fichiers illisibles, tags incohérents
 2. **Cycle de vie** : chaque litige a un statut (ouvert → en cours → résolu) et une **action de résolution** (conserver A / conserver B, exclure du catalogue, déplacer vers corbeille, supprimer, ignorer) ; l'utilisateur tranche un à un ; chaque résolution est journalisée
-3. **Corbeille** : suppression de fichiers = déplacement vers `Music/_corbeille/` (jamais de suppression directe du disque par l'application) ; la corbeille est vidée manuellement par l'utilisateur (hors application) — l'application n'offre que le déplacement vers la corbeille et le rappel
+3. **Corbeille** : suppression de fichiers = déplacement vers `Music/_corbeille/` (jamais de suppression directe du disque par l'application) ; **bouton « Purger la corbeille »** présent dans la vue, **inactif tant qu'un litige est ouvert** — il ne devient actif que lorsque la file de litiges est intégralement résolue, et son activation reste confirmée manuellement par l'utilisateur
 4. **Visibilité** : compteur de litiges ouverts en permanence dans la navigation (comme le compteur de quarantaine)
 5. **Aucune action en masse sans revue** : même pour les litiges de même type
 

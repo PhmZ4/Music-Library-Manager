@@ -39,9 +39,9 @@ Tout le reste (conserver_iso, chemins quarantaine/dépôt, etc.) vit dans la tab
 
 ```dockerfile
 FROM python:3.12-slim
-# dépendances système : sacd_extract (compilé) + utilitaires
+# dépendances système : sacd_extract (compilé) + ffmpeg (mesure LRA / décodage DSD) + utilitaires
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libssl-dev pkg-config git ca-certificates sqlite3 \
+        build-essential libssl-dev pkg-config git ca-certificates sqlite3 ffmpeg \
     && git clone --depth 1 https://github.com/urosz/sacd_extract.git /tmp/sacd \
     && make -C /tmp/sacd && cp /tmp/sacd/sacd_extract /usr/local/bin/ \
     && rm -rf /tmp/sacd /var/lib/apt/lists/*
