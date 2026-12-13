@@ -18,7 +18,7 @@ Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extrac
 | Montage | Hôte (exemple) | Conteneur | Rôle |
 |---|---|---|---|
 | musique | `/media/philippe/ExtDisk/Music` (relevé phase 0, disque USB `/dev/sdb2`) | `/music` | Lecture/écriture de la bibliothèque (RW) |
-| données | `/opt/mlm/data` | `/data` | Base SQLite, sauvegardes, fichiers de travail (log jobs, cache) |
+| données | `/home/philippe/mlm/data` (réel — `/opt` nécessite root, chemin d'exemple remplacé) | `/data` | Base SQLite, sauvegardes, fichiers de travail (log jobs, cache) |
 
 Règle : **le conteneur ne touche à rien d'autre**. Aucun autre volume, aucun socket.
 
@@ -68,7 +68,7 @@ Voir `docker/docker-compose.yml`. Résumé :
 
 - service unique `mlm`, image construite depuis `docker/Dockerfile`
 - `ports: ["127.0.0.1:8080:8080"]`
-- volumes : `/media/philippe/ExtDisk/Music:/music`, `/opt/mlm/data:/data`
+- volumes : `/media/philippe/ExtDisk/Music:/music`, `/home/philippe/mlm/data:/data`
 - `restart: unless-stopped`
 - pas de réseau exposé, pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
 
