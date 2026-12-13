@@ -4,7 +4,7 @@ FROM python:3.12-slim
 
 # Dépendances système : sacd_extract (compilé, build CMake) + ffmpeg (mesure LRA / décodage DSD) + utilitaires
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake libssl-dev pkg-config git ca-certificates sqlite3 ffmpeg \
+        build-essential cmake libssl-dev libxml2-dev pkg-config git ca-certificates sqlite3 ffmpeg \
     && git clone --depth 1 https://github.com/Sound-Linux-More/sacd-extract.git /tmp/sacd \
     && cmake -S /tmp/sacd -B /tmp/sacd/build \
     && cmake --build /tmp/sacd/build -j"$(nproc)" \
