@@ -33,9 +33,10 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 | F4 | Édition des métadonnées et pochettes (simple et en masse), journal des écritures (D7) |
 | F5 | ~~Renommage/déplacement~~ — **supprimé du périmètre**, sauf le déplacement de sortie de quarantaine (F8) |
 | F6 | Import : dossiers surveillés (dont le dossier de dépôt ISO, D9), indexation automatique des nouveaux fichiers |
-| F7 | Doublons et orphelins : rapport + actions proposées validées une à une (D6) |
+| F7 | Doublons et orphelins : rapport + actions proposées validées une à une (D6, D11) |
 | F8 | Extraction SACD ISO → DSF avec quarantaine (D4, D5) — spec §8 |
 | F9 | Enrichissement MusicBrainz avec validation humaine (D1–D3) — spec §9 |
+| F10 | **Vue des litiges** : file centralisée de tout ce qui demande une décision humaine (doublons, orphelins, dossiers en attente de classement, doutes d'extraction ISO, anomalies détectées) — spec §10 |
 
 ## 4. Décisions clés
 
@@ -51,6 +52,7 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 | D8 | Politique de tags WAV | Hypothèse retenue : écriture en chunk ID3v2 ; BEXT utilisé seulement s'il existe déjà. L'audit d'un échantillon en phase 0 confirme ou corrige |
 | D9 | Détection des ISO | Couvre tout l'arbre `Music/` + dossier de dépôt dédié `Music/_depot_iso/` pour les nouveaux ISO à extraire ; après extraction, l'ISO est traité comme les autres (supprimé ou conservé selon D4) et le dossier de dépôt reste vide |
 | D10 | Rescan LMS | Manuel, à la charge de l'utilisateur ; aucune automatisation dans ce périmètre. L'API LMS est une **extension future possible**, hors périmètre |
+| D11 | Suppression de fichiers | **Aucune suppression sans validation humaine** : l'application propose (exclure du catalogue, déplacer vers une corbeille, supprimer), l'utilisateur tranche un à un dans la vue des litiges (F10). Les doublons sont résolus en gardant la meilleure version, choisie par l'utilisateur (comparaison affichée : durée, qualité, complétude des tags) |
 
 ## 5. Architecture
 
@@ -74,6 +76,7 @@ Un seul conteneur (Python, `mutagen`, `sacd_extract`), file de jobs séquentiell
 - **iso_jobs** : id, chemin de l'ISO, statut, dates, dossier de destination, ISO supprimé (oui/non)
 - **tag_writes** : id, horodatage, entité (album/piste), champ, ancienne valeur, nouvelle valeur, source (manuel / MusicBrainz)
 - **enrich_candidates** : id, album, mbid candidat, score de confiance, champs proposés, statut (en attente / validé / rejeté)
+- **issues** : id, type (doublon / orphelin / quarantaine / doute_iso / anomalie), description, entités concernées, statut (ouvert / en cours / résolu), action de résolution, journal de résolution
 
 ## 7. Politique de tags par format
 
@@ -105,7 +108,22 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 6. **Sortie de quarantaine** : après validation, l'album est déplacé de `Music/_a_classer/` vers `Music/<Genre>/Artiste/Album` (genre issu de l'enrichissement, repli « Divers ») — seul déplacement effectué par l'application
 7. **API** : gratuite pour usage non commercial, sans compte, `User-Agent` obligatoire (source : documentation officielle musicbrainz.org, vérifiée)
 
-## 10. Exigences non fonctionnelles
+## 10. Module des litiges (F10) — spécification
+
+Principe directeur (D11) : **tout ce qui demande une décision humaine est regroupé dans une file unique de litiges**, et **aucune suppression de fichier n'est exécutée sans validation**.
+
+1. **Types de litiges** :
+   - **Doublons** : pistes dupliquées (hash exact, formats mixtes) ; comparaison côte à côte affichée (durée, qualité, complétude des tags) et choix de la version à conserver ; l'autre passe en corbeille ou reste en place selon décision
+   - **Orphelins** : images sans album, pistes sans album, fichiers inclassables
+   - **En attente de classement** : albums en quarantaine (`Music/_a_classer/`)
+   - **Doutes d'extraction ISO** : vérification d'intégrité incomplète ou ambigue (D4)
+   - **Anomalies d'indexation** : fichiers illisibles, tags incohérents
+2. **Cycle de vie** : chaque litige a un statut (ouvert → en cours → résolu) et une **action de résolution** (conserver A / conserver B, exclure du catalogue, déplacer vers corbeille, supprimer, ignorer) ; l'utilisateur tranche un à un ; chaque résolution est journalisée
+3. **Corbeille** : suppression de fichiers = déplacement vers `Music/_corbeille/` (jamais de suppression directe du disque par l'application) ; la corbeille est vidée manuellement par l'utilisateur (hors application) — l'application n'offre que le déplacement vers la corbeille et le rappel
+4. **Visibilité** : compteur de litiges ouverts en permanence dans la navigation (comme le compteur de quarantaine)
+5. **Aucune action en masse sans revue** : même pour les litiges de même type
+
+## 11. Exigences non fonctionnelles
 
 - **Performance** : indexation complète de ~20 000 pistes < 5 min ; recherche < 1 s
 - **Sauvegarde** : base SQLite + journaux, sauvegarde quotidienne (`sqlite3 .backup`), rétention 7 jours
@@ -115,7 +133,7 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 - **Quarantaine** : compteur d'albums en attente de classement visible en permanence dans le catalogue
 - **Rappel LMS** : bannière « rescan LMS à faire » après extraction ISO et après lots de mise à jour de tags (procédure manuelle, D10)
 
-## 11. Feuille de route
+## 12. Feuille de route
 
 | Phase | Contenu | Durée |
 |---|---|---|
@@ -129,7 +147,7 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 
 **Total : ~9,5 semaines**, MVP consultable dès la fin de la phase 1.
 
-## 12. Risques
+## 13. Risques
 
 1. **Suppression des ISO (D4)** : perte de la source d'origine DSD en cas de corruption ultérieure d'un fichier extrait — mitigation : vérification d'intégrité systématique avant suppression, validation humaine en cas de doute, paramètre « conserver les ISO ». *Décision confirmée par le commanditaire*
 2. **Faux positifs du matching** : validation humaine systématique, diff champ par champ, jamais d'application en masse sans revue
@@ -138,9 +156,10 @@ Règle générale : en cas de blocs de tags multiples incohérents, priorité do
 5. **Rescan LMS** : nécessaire après extraction ISO et après lots de mise à jour de tags — rappel affiché + procédure documentée
 6. **Espace disque** : vérification avant chaque extraction ISO
 
-## 13. État du cadrage
+## 14. État du cadrage
 
-Toutes les décisions de périmètre sont actées (D1–D10). Le cadrage est **figé** ; il ne subsiste que :
+Toutes les décisions de périmètre sont actées (D1–D11). Le cadrage est **figé** ; il ne subsiste que :
 
-- **Travaux de phase 0** (non descriptifs) : audit d'échantillon WAV confirmant D8, vérification de la sortie internet, dimensionnement exact
 - **Extension future possible** (hors périmètre, à rediscuter plus tard) : automatisation du rescan LMS via l'API de Lyrion Music Server
+
+**Phase 0 — rapport d'audit** (`docs/rapports/audit-phase0.md`) : 29 415 pistes (26 987 FLAC, 2 343 DSF, 85 WAV), 3 374 albums, 4 649 pochettes ; politique WAV confirmée (chunk ID3v2, D8) ; egress MusicBrainz vérifié ; volume `/media/philippe/ExtDisk/Music` (UID 1000) ; **Docker à installer** (prérequis phase 1) ; 0 ISO présent à ce jour ; litige A1 (Tori Amos : doublons 1.xx/2.xx) transmis à la vue des litiges (F10, D11).

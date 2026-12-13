@@ -11,6 +11,8 @@ erDiagram
     albums ||--o| images : "a une pochette"
     iso_jobs ||--o{ tracks : "produit"
     albums ||--o{ enrich_candidates : "propose"
+    albums ||--o{ issues : "concerne"
+    tracks ||--o{ issues : "concerne"
     tag_writes }o--|| albums : "concerne (optionnel)"
     tag_writes }o--|| tracks : "concerne (optionnel)"
 
@@ -32,6 +34,14 @@ erDiagram
         TEXT chemin_pochette
         INTEGER n_pistes
         REAL duree_totale
+    }
+    issues {
+        INTEGER id PK
+        TEXT type
+        TEXT statut
+        INTEGER album_id FK
+        INTEGER track_id FK
+        TEXT action
     }
     tracks {
         INTEGER id PK
@@ -166,6 +176,25 @@ Table append-only, jamais purgée. Volume estimé : négligeable (quelques ligne
 | cree_le | TEXT | NOT NULL | |
 
 Une seule ligne `en_attente` ou `valide` par album à la fois (contrainte partiale : `CREATE UNIQUE INDEX ... WHERE statut IN ('en_attente','valide')`).
+
+### issues (F10, D11)
+| Colonne | Type | Contrainte | Note |
+|---|---|---|---|
+| id | INTEGER | PK AUTOINCREMENT | |
+| type | TEXT | NOT NULL, CHECK IN ('doublon','orphelin','quarantaine','doute_iso','anomalie') | |
+| statut | TEXT | NOT NULL, CHECK IN ('ouvert','en_cours','resolu'), DEFAULT 'ouvert' | |
+| description | TEXT | NOT NULL | |
+| album_id | INTEGER | FK albums, NULL | entité principale concernée |
+| track_id | INTEGER | FK tracks, NULL | (piste concernée, ex. doublon) |
+| autres_tracks | TEXT | NULL | JSON : ids des pistes de l'autre côté d'un doublon |
+| proposition | TEXT | NULL | JSON : comparaison affichée (duree, qualite, completude_tags) |
+| action | TEXT | NULL, CHECK IN ('conserver_a','conserver_b','exclure_catalogue','corbeille','supprimer','ignorer') NULL tant que non résolue | NULL tant que non résolue |
+| cree_le | TEXT | NOT NULL | |
+| resolu_le | TEXT | NULL | horodatage de la résolution |
+
+Une issue ouverte par entité et par type (contrainte partiale `UNIQUE(type, album_id, track_id) WHERE statut != 'resolu'`). Les résolutions sont **aussi** tracées dans `tag_writes` quand elles modifient catalogue/tags.
+
+Règle D11 : aucune action `supprimer`/`corbeille` n'est exécutée sans statut `en_cours` + action choisie par l'utilisateur. La « suppression » = déplacement vers `Music/_corbeille/` (jamais de purge disque par l'application).
 
 ### mb_cache (cache réseau)
 | Colonne | Type | Contrainte | Note |

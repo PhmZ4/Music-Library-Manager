@@ -91,7 +91,7 @@ Les 85 WAV sont répartis sur exactement **6 albums** (reprises haute résolutio
 
 | # | Constat | Impact / question |
 |---|---|---|
-| A1 | **Tori Amos — double série de pistes** : 17 fichiers `1.xx` **et** 17 fichiers `2.xx`, tous en stéréo 24/48, dans le même dossier d'album | S'agit-il d'un Blu-ray 2 disques (mix différent, bonus) ? L'application indexera les deux séries comme **deux « disques »** de l'album (`TPOS 1/2`). À confirmer par vous ; si la série `2.xx` est un doublon exact de `1.xx`, elle alimentera le module doublons (F7) |
+| A1 | **Tori Amos — double série de pistes** : 17 fichiers `1.xx` **et** 17 fichiers `2.xx`, tous en stéréo 24/48, dans le même dossier d'album | **Clôturé (commanditaire)** : les deux séries sont similaires → **doublons**. Le module F7/F10 détectera la paire, affichera la comparaison, et l'utilisateur gardera la meilleure version (D11 : aucune suppression sans validation humaine) |
 | A2 | **Numéros de piste incohérents** : Marillion `5.20. The Great Escape.wav` porte `TRCK 01` ; le nommage fichier suit le boxset (disque.piste) tandis que les tags suivent l'album | L'ordre d'affichage des pistes suivra **le nom de fichier** (stable, convention du dépôt), le tag `TRCK` sera conservé tel quel et pourra être corrigé lors de l'enrichissement |
 | A3 | **0 ISO sur le serveur** | Module F8 au repos ; dossier de dépôt `_depot_iso/` créé lors de la phase 4 |
 | A4 | **~500 artéfacts Windows** (Thumbs.db, .log, .cue, .pdf) mélangés à l'audio | L'indexation les ignore (extensions non audio) ; option de nettoyage à proposer en phase 6 (suppression de Thumbs.db uniquement, validation humaine) |
@@ -111,6 +111,6 @@ Les 85 WAV sont répartis sur exactement **6 albums** (reprises haute résolutio
 - **Politique WAV figée** (§3) — l'hypothèse D8 est remplacée par cette politique, validée sur les 6 albums WAV du serveur
 - La sortie internet est opérationnelle
 - Les trois formats cibles (FLAC, WAV, DSF) sont tous gérés en lecture/écriture par `mutagen` ; les deux seules limitations : APIC dans les DSF (écarté, pochettes externes) et BWF/BEXT inexistants (rien à faire)
-- Points ouverts : A1 (double série Tori Amos — votre réponse), A4 (nettoyage des artéfacts, optionnel)
+- Points ouverts : A4 (nettoyage des artéfacts, optionnel) — A1 clôturé : doublons, à traiter dans la vue des litiges (F10, D11)
 
 Le protocole de la phase 0 est satisfait : l'audit a posé la politique WAV sans écriture sur les originaux (analyse locale d'entêtes uniquement).

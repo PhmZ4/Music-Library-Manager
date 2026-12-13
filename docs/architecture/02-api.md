@@ -89,15 +89,24 @@ Déroulé d'un job d'extraction (statuts de `iso_jobs`) :
 
 Règle : **aucune écriture sans appel `valider`** (cadrage F9.4). La validation alimente aussi la sortie de quarantaine (l'album validé sort de `Music/_a_classer/` uniquement via `/api/quarantaine/{id}/classer`, pas automatiquement — l'utilisateur garde la main sur le déplacement).
 
-## 8. Doublons et orphelins (F7)
+## 8. Litiges (F10) et doublons/orphelins (F7)
+
+**File centrale des litiges** — tout ce qui demande une décision humaine (D11) :
+
+| Méthode | Endpoint | Rôle |
+|---|---|---|
+| GET | `/api/litiges?statut=ouvert&type=doublon` | File des litiges (compteur global renvoyé dans chaque réponse d'API) |
+| GET | `/api/litiges/{id}` | Détail : description, entités, comparaison côte à côte (doublons : durée, qualité, complétude des tags) |
+| POST | `/api/litiges/{id}` | `{action: "conserver_a" \| "conserver_b" \| "exclure_catalogue" \| "corbeille" \| "ignorer", confirme: bool}` — résolution individuelle ; `corbeille` = déplacement vers `Music/_corbeille/` (jamais de purge disque par l'application) |
+
+**Doublons et orphelins** (alimente la file des litiges) :
 
 | Méthode | Endpoint | Rôle |
 |---|---|---|
 | POST | `/api/doublons/analyzer` | Job de calcul des hash (SHA-256) des pistes non hashées ; séquentiel, en arrière-plan |
-| GET | `/api/doublons` | Rapport : paires de hash identiques, pistes de même titre/album en formats mixtes, images orphelines, albums sans image, fichiers manquants (D6) |
-| POST | `/api/doublons/{pair_id}/resolution` | `{action: "exclure_de_l_index" \| "supprimer_fichier" \| "ignorer"}` — `supprimer_fichier` exige une seconde confirmation `{confirme: true}` et journalise |
+| GET | `/api/doublons` | Rapport : paires de hash identiques, pistes de même titre/album en formats mixtes, images orphelines, albums sans image, fichiers manquants (D6) — crée les issues correspondantes |
 
-Aucune action en masse : chaque résolution est une requête individuelle validée (D6).
+Règles : aucune action en masse (D6, D11) ; toute résolution est journalisée (`tag_writes` + `issues.resolu_le`) ; le compteur de litiges ouverts est visible en permanence dans la navigation (comme le compteur de quarantaine).
 
 ## 9. Administration
 
@@ -121,8 +130,8 @@ Le scan incrémental (F6) tourne aussi automatiquement toutes les 30 min (param�
 | Recherche | Zone + filtres, résultats groupés | `hx-get` |
 | ISO | Table des ISO : taille, statut, progression du job, boutons extraire/valider/conserver | `hx-get` auto-actualisation du job en cours (`hx-trigger="every 2s"`) |
 | Enrichissement | Vue diff côte à côte, cases par champ, score, candidates | `hx-post` valider/rejeter, rechargement de la vue |
-| Anomalies / Doublons | Tableaux de paires avec actions individuelles | `hx-post` par action |
+| Litiges | File unique : liste des litiges ouverts par type, comparaison côte à côte, action individuelle avec confirmation | `hx-post` par action, compteur global dans la navigation |
 | Jobs | File, progression, logs | auto-actualisation |
 | Administration | Paramètres, boutons scan/sauvegarde, santé | formulaires classiques |
 
-Principes UI : une bannière permanente de rescan LMS quand `lms_rescan_fait = false` ; le compteur de quarantaine visible sur toutes les pages ; les actions destructrices (suppression ISO, suppression fichier, rescan complet) ont une case « je confirme » qui doit être cochée — jamais de confirmation par timeout.
+Principes UI : une bannière permanente de rescan LMS quand `lms_rescan_fait = false` ; les compteurs de quarantaine **et de litiges** ouverts visibles sur toutes les pages ; les actions destructrices (suppression ISO, corbeille, rescan complet) ont une case « je confirme » qui doit être cochée — jamais de confirmation par timeout. Rappel D11 : aucune suppression sans validation humaine.
