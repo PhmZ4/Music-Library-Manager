@@ -1,31 +1,148 @@
 {% extends "base.html" %}
 {% block title %}Litiges — MLM{% endblock %}
 {% block content %}
+{% if jobs_actifs %}<meta http-equiv="refresh" content="5">{% endif %}
 <h1>Litiges</h1>
+
+{% if msg %}<div class="encart {% if msg.startswith('Échec') or msg.startswith('Purge refusée') %}ko{% else %}ok{% endif %}">{{ msg }}</div>{% endif %}
+
+<div class="cartes">
+  <div class="carte"><span class="grand {% if ouverts %}alerte{% endif %}">{{ ouverts }}</span><span class="muet">litiges ouverts</span></div>
+  {% for t, n in par_type %}<div class="carte"><span class="grand">{{ n }}</span><span class="muet">{{ t }}</span></div>{% endfor %}
+  <div class="carte"><span class="grand">{{ corbeille.n_fichiers }}</span><span class="muet">fichiers en corbeille ({{ (corbeille.taille / 1073741824) | round(2) }} Go)</span></div>
+</div>
+
 <form method="get" class="filtre">
-  <select name="type">{% for t in types %}<option value="{{ t }}" {% if t == type %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+  <select name="type"><option value="">tous les types</option>{% for t in types %}<option value="{{ t }}" {% if t == type %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
   <select name="statut">
     <option value="ouvert" {% if statut == 'ouvert' %}selected{% endif %}>ouverts</option>
     <option value="en_cours" {% if statut == 'en_cours' %}selected{% endif %}>en cours</option>
     <option value="resolu" {% if statut == 'resolu' %}selected{% endif %}>résolus</option>
+    <option value="" {% if not statut %}selected{% endif %}>tous</option>
   </select>
   <button type="submit">Filtrer</button>
 </form>
-<table>
-<thead><tr><th>Type</th><th>Description</th><th>Album / piste</th><th>Proposition</th><th>Statut</th></tr></thead>
-<tbody>
+
+{% if jobs_actifs %}
+<div class="encart ok">
+  {% for j in jobs_actifs %}Job {{ j.type }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
+</div>
+{% endif %}
+
+<h2>Analyse (F7)</h2>
+<p class="muet">Dernière analyse : {{ rapport.hash_identiques }} doublon(s) exact(s) · {{ rapport.formats_mixtes }} titre(s) dupliqué(s) dans un même album · {{ rapport.images_orphelines }} image(s) orpheline(s) · {{ rapport.albums_sans_image }} album(s) sans image · {{ rapport.fichiers_manquants }} fichier(s) manquant(s).</p>
+<form class="actions" method="post" action="/doublons/hash">
+  <button type="submit" class="petit">Lancer le hash des pistes (détecte les doublons exacts)</button>
+</form>
+
 {% for i in rows %}
-<tr>
-  <td>{{ i.type }}</td>
-  <td>{{ i.description }}{% if i.piste_titre %} <small class="muet">({{ i.piste_titre }})</small>{% endif %}</td>
-  <td>{% if i.album_titre %}<a href="/albums/{{ i.album_id }}">{{ i.album_titre }}</a>{% if i.artiste %} <small class="muet">{{ i.artiste }}</small>{% endif %}{% else %}—{% endif %}</td>
-  <td class="muet">{{ i.proposition or "" }}</td>
-  <td><span class="badge b-{{ i.statut }}">{{ i.statut }}</span></td>
-</tr>
+<div class="litige">
+  <h3><span class="badge b-{{ i.statut }}">{{ i.statut }}</span> <span class="badge">{{ i.type }}</span>
+    {{ i.description }}{% if i.statut == 'resolu' %} <small class="muet">→ {{ i.action }} ({{ i.resolu_le }})</small>{% endif %}</h3>
+  {% if i.album_id %}<p class="muet">Album : <a href="/albums/{{ i.album_id }}">{{ i.album_titre or "?" }}</a>{% if i.artiste %} — {{ i.artiste }}{% endif %}</p>{% endif %}
+
+  {# Doublons : comparaison côte à côte (D11) #}
+  {% if i.prop and i.prop.a %}
+  <table class="comparaison">
+    <thead><tr><th></th><th>Versant A</th><th>Versant B</th></tr></thead>
+    <tbody>
+      <tr><td class="muet">Piste</td><td>{{ i.prop.a.titre or "—" }}</td><td>{{ i.prop.b.titre or "—" }}{% if i.prop.n_autres and i.prop.n_autres > 1 %} <small class="muet">(+{{ i.prop.n_autres - 1 }} autre(s) fichier(s))</small>{% endif %}</td></tr>
+      <tr><td class="muet">Fichier</td><td class="chemin">{{ i.prop.a.chemin }}</td><td class="chemin">{{ i.prop.b.chemin }}</td></tr>
+      <tr><td class="muet">Format</td><td>{{ i.prop.a.format }}</td><td>{{ i.prop.b.format }}</td></tr>
+      <tr><td class="muet">Dynamic Range (LRA)</td><td>{{ ("%.1f dB" | format(i.prop.a.lra)) if i.prop.a.lra is not none else "non mesuré" }}</td><td>{{ ("%.1f dB" | format(i.prop.b.lra)) if i.prop.b.lra is not none else "non mesuré" }}</td></tr>
+      <tr><td class="muet">Loudness (LUFS)</td><td>{{ ("%.1f" | format(i.prop.a.lufs)) if i.prop.a.lufs is not none else "non mesuré" }}</td><td>{{ ("%.1f" | format(i.prop.b.lufs)) if i.prop.b.lufs is not none else "non mesuré" }}</td></tr>
+      <tr><td class="muet">Durée</td><td>{{ i.prop.a.duree_ms | duree }}</td><td>{{ i.prop.b.duree_ms | duree }}</td></tr>
+      <tr><td class="muet">Tags renseignés</td><td>{{ i.prop.a.completude }}/7</td><td>{{ i.prop.b.completude }}/7</td></tr>
+      <tr><td class="muet">Hash (16)</td><td class="muet">{{ i.prop.a.hash or "—" }}</td><td class="muet">{{ i.prop.b.hash or "—" }}</td></tr>
+    </tbody>
+  </table>
+  {% if i.statut == 'ouvert' %}
+  <div class="actions actions-doublon">
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/mesurer"><button type="submit" class="petit annuler">Mesurer le Dynamic Range</button></form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="conserver_a"><input type="hidden" name="cible" value="a">
+      <button type="submit" class="petit" title="B passe en corbeille">Conserver A</button>
+    </form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="conserver_b"><input type="hidden" name="cible" value="b">
+      <button type="submit" class="petit" title="A passe en corbeille">Conserver B</button>
+    </form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="exclure_catalogue"><input type="hidden" name="cible" value="a">
+      <button type="submit" class="petit annuler" title="A retiré du catalogue, fichier intact">Exclure A</button>
+    </form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="exclure_catalogue"><input type="hidden" name="cible" value="b">
+      <button type="submit" class="petit annuler" title="B retiré du catalogue, fichier intact">Exclure B</button>
+    </form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="ignorer">
+      <button type="submit" class="petit annuler">Ignorer</button>
+    </form>
+  </div>
+  {% endif %}
+  {% else %}
+  <p class="muet">{% if i.piste_titre %}Piste : {{ i.piste_titre }}{% endif %}</p>
+  {% if i.statut == 'ouvert' %}
+  <div class="actions">
+    {% if i.type in ("orphelin", "anomalie") %}
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="corbeille">
+      <label class="case"><input type="checkbox" name="confirme" value="1" required> Je confirme</label>
+      <button type="submit" class="petit">Vers la corbeille</button>
+    </form>
+    {% endif %}
+    {% if i.type in ("orphelin", "anomalie") %}
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="exclure_catalogue">
+      <button type="submit" class="petit annuler">Exclure du catalogue</button>
+    </form>
+    {% endif %}
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
+      <input type="hidden" name="action" value="ignorer">
+      <button type="submit" class="petit annuler">Ignorer</button>
+    </form>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
 {% else %}
-<tr><td colspan="5" class="muet">Aucun litige.</td></tr>
+<p class="muet">Aucun litige pour ces filtres.</p>
+{% endfor %}
+
+{% if rows | selectattr("statut", "equalto", "resolu") | list | length > 0 %}
+<p class="muet">Les litiges résolus sont listés ci-dessus (filtre « résolus ») — chaque résolution est journalisée.</p>
+{% endif %}
+
+<section class="corbeille-section">
+  <h2>Purge de la corbeille</h2>
+  <p class="muet">{{ corbeille.n_fichiers }} fichier(s) dans <span class="chemin">Music/_corbeille/</span> ({{ (corbeille.taille / 1073741824) | round(2) }} Go). D11 : la purge n'est possible que quand aucun litige n'est ouvert.</p>
+  {% if ouverts > 0 %}
+  <p><button class="petit" disabled>Purger la corbeille</button> <span class="muet">— {{ ouverts }} litige(s) ouvert(s), résolvez-les d'abord</span></p>
+  {% else %}
+  <form class="inline" method="post" action="/corbeille/purge">
+    <label class="case"><input type="checkbox" name="confirme" value="1" required> Je confirme la suppression définitive des fichiers de la corbeille</label>
+    <button type="submit" class="petit">Purger la corbeille</button>
+  </form>
+  {% endif %}
+</section>
+
+{% if jobs | length %}
+<h2>Jobs récents</h2>
+<table>
+<thead><tr><th>Type</th><th>Statut</th><th>Progression</th><th>Détail</th><th>Début</th><th>Fin</th></tr></thead>
+<tbody>
+{% for j in jobs %}
+<tr>
+  <td>{{ j.type }}</td>
+  <td><span class="badge {% if j.statut == 'en_cours' %}b-en_cours{% elif j.statut == 'terminee' %}b-resolu{% else %}b-manquant{% endif %}">{{ j.statut }}</span></td>
+  <td class="num">{{ j.fait }}/{{ j.total }}</td>
+  <td class="detail">{{ j.detail or "" }}</td>
+  <td class="muet">{{ j.cree_le }}</td>
+  <td class="muet">{{ j.fini_le or "—" }}</td>
+</tr>
 {% endfor %}
 </tbody>
 </table>
-<p class="muet">{{ rows | length }} litige(s) affichés. Phase 1 : lecture seule — la résolution sera activée à la phase 6.</p>
+{% endif %}
 {% endblock %}

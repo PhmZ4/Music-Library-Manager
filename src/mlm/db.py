@@ -36,6 +36,16 @@ def connect() -> sqlite3.Connection:
     # Table de paramètres (phase 4) : création paresseuse idempotente
     c.execute("CREATE TABLE IF NOT EXISTS settings ("
               " cle TEXT PRIMARY KEY, valeur TEXT NOT NULL)")
+    # Table des jobs génériques (phase 6 : hash, mesure LRA)
+    c.execute("CREATE TABLE IF NOT EXISTS jobs ("
+              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+              " type TEXT NOT NULL,"
+              " statut TEXT NOT NULL DEFAULT 'en_cours' CHECK (statut IN ('en_cours','terminee','echec')),"
+              " total INTEGER NOT NULL DEFAULT 0,"
+              " fait INTEGER NOT NULL DEFAULT 0,"
+              " detail TEXT,"
+              " cree_le TEXT NOT NULL,"
+              " fini_le TEXT)")
     # Migration phase 5 : l'index unique n'empêche que qu'un candidat 'valide'
     # par album — plusieurs candidats 'en_attente' sont permis (F9 : matching
     # ambigu, l'humain choisit).
