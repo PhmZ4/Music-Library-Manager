@@ -35,6 +35,21 @@ def _txt(fr):
     return str(fr) if fr else None
 
 
+def _txxx(t, desc: str):
+    """Valeur d'une frame TXXX par description (MBID, D1)."""
+    try:
+        frames = t.getall("TXXX")
+    except Exception:
+        return None
+    for fr in frames:
+        if (getattr(fr, "desc", "") or "").lower() == desc.lower():
+            txt = getattr(fr, "text", None)
+            if isinstance(txt, (list, tuple)):
+                return str(txt[0]).strip() if txt else None
+            return str(txt).strip() if txt else None
+    return None
+
+
 def read_tags(path: Path):
     """Lecture tags + info par format. Retourne dict normalisé. Lecture seule.
 
@@ -77,6 +92,7 @@ def read_tags(path: Path):
             sample_rate=a.info.sample_rate,
             dsd_rate=a.info.sample_rate // 1000,
             duree_ms=int(a.info.length * 1000),
+            mbid=_txxx(t, "MusicBrainz Album Id"),
         )
     elif ext == ".wav":
         a = WAVE(str(path))
@@ -88,6 +104,7 @@ def read_tags(path: Path):
             num_piste=parse_num(g("TRCK")), num_disque=parse_num(g("TPOS")),
             sample_rate=a.info.sample_rate, bit_depth=a.info.bits_per_sample,
             duree_ms=int(a.info.length * 1000),
+            mbid=_txxx(t, "MusicBrainz Album Id"),
         )
     return out
 

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Enrichir — {{ a.titre }} — MLM{% endblock %}
+{% block content %}
+<p><a href="/enrichissement">← Enrichissement</a> · <a href="/albums/{{ a.id }}">page album</a></p>
+{% if infos %}<div class="encart ok">{% for i in infos %}<p>{{ i }}</p>{% endfor %}</div>{% endif %}
+{% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+
+<h1>Enrichissement — {{ a.titre }} <small class="muet">({{ art.nom if art else 'artiste ?' }})</small></h1>
+
+{% if not candidats %}
+<p class="muet">Aucun candidat en attente pour cet album.</p>
+<form method="post" action="/enrichissement/{{ a.id }}/rechercher">
+  <button type="submit" class="bouton">Rechercher sur MusicBrainz</button>
+</form>
+{% else %}
+<form method="post" action="/enrichissement/album/{{ a.id }}/valider" id="form-valider">
+<input type="hidden" name="candidat_id" id="candidat-id" value="{{ candidats[0].id }}">
+
+<h2>Candidats MusicBrainz</h2>
+<table>
+<thead><tr><th></th><th>Candidat</th><th>Artiste</th><th>Année</th><th>Pistes</th><th>Durée</th><th>Score</th><th>Pochette</th></tr></thead>
+<tbody>
+{% for cand in candidats %}
+<tr class="{{ 'meilleur' if loop.first }}">
+  <td><input type="radio" name="candidat_sel" value="{{ cand.id }}" {{ 'checked' if loop.first }} onchange="majCandidat()"></td>
+  <td>{{ cand.titre }}</td>
+  <td>{{ cand.artiste or '—' }}</td>
+  <td>{{ cand.annee or '—' }}</td>
+  <td>{{ cand.pistes | length }}</td>
+  <td>{{ cand.duree_totale_ms | duree if cand.duree_totale_ms else '—' }}</td>
+  <td><span class="badge {{ 'badge-ok' if cand.score >= 60 else 'badge-warn' }}">{{ cand.score }}</span></td>
+  <td>{{ 'oui' if cand.pochette else 'non' }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Champs à appliquer</h2>
+<p class="muet">Cocher les champs du candidat à écrire dans les fichiers. Chaque écriture est
+journalisée (onglet Journal, source « musicbrainz ») et peut y être annulée.</p>
+<div class="champs-grille">
+  {% for ch in champs %}
+  <label class="case"><input type="checkbox" name="champs" value="{{ ch }}" checked
+     data-cd="cand">{{ ch | capitalize }}</label>
+  {% endfor %}
+</div>
+
+<h2>Détail — <span id="detail-cd">candidat principal</span></h2>
+<div id="detail-zones">
+{% for cand in candidats %}
+<div class="cand-detail" data-mbid="{{ cand.mbid }}" {{ 'hidden' if not loop.first }}>
+  <table class="diff">
+  <thead><tr><th>Champ</th><th>Actuel (bibliothèque)</th><th>Proposition (MusicBrainz)</th></tr></thead>
+  <tbody>
+  <tr><td>Artiste</td><td>{{ art.nom if art else '—' }}</td><td class="{{ 'diff' if (art and cand.artiste and cand.artiste != art.nom) }}">{{ cand.artiste or '—' }}</td></tr>
+  <tr><td>Album</td><td>{{ a.titre }}</td><td class="{{ 'diff' if cand.titre and cand.titre != a.titre }}">{{ cand.titre or '—' }}</td></tr>
+  <tr><td>Année</td><td>{{ a.annee or '—' }}</td><td class="{{ 'diff' if cand.annee and cand.annee != a.annee }}">{{ cand.annee or '—' }}</td></tr>
+  <tr><td>Genre</td><td>{{ a.genre or '—' }}</td><td class="{{ 'diff' if cand.genre and cand.genre != a.genre }}">{{ cand.genre or '—' }}</td></tr>
+  <tr><td>Pochette</td><td>{{ 'oui' if a.chemin_pochette else 'non' }}</td><td class="{{ 'diff' if cand.pochette and not a.chemin_pochette }}">{{ 'téléchargeable (Cover Art Archive)' if cand.pochette else 'non disponible' }}</td></tr>
+  </tbody>
+  </table>
+  <h3>Pistes (appariement par position)</h3>
+  <table class="diff">
+  <thead><tr><th>#</th><th>Titre actuel</th><th>Titre proposé</th><th>Compositeur actuel</th><th>Compositeur proposé</th><th>Durée</th></tr></thead>
+  <tbody>
+  {% for i in range([cand.pistes|length, tracks|length] | max) %}
+  {% set t = tracks[i] if i < tracks|length else none %}
+  {% set cp = cand.pistes[i] if i < cand.pistes|length else none %}
+  <tr>
+    <td class="num">{{ cp.num if cp else (t.num_piste if t else '—') }}</td>
+    <td>{{ t.titre if t else '—' }}</td>
+    <td class="{{ 'diff' if cp and t and cp.titre and cp.titre != t.titre }}">{{ cp.titre if cp else (t.titre if t else '—') }}</td>
+    <td>{{ t.compositeur if t else '—' }}</td>
+    <td class="{{ 'diff' if cp and cp.compositeur and not (t and cp.compositeur == t.compositeur) }}">{{ cp.compositeur if cp and cp.compositeur else '—' }}</td>
+    <td class="muet">{{ (cp.duree_ms if cp else (t.duree_ms if t else 0)) | duree }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+</div>
+{% endfor %}
+</div>
+
+<div class="ligne">
+  <button type="submit" class="bouton">Valider et appliquer</button>
+  <button type="button" class="bouton danger" onclick="rejeter()">Rejeter les candidats</button>
+  <span class="muet">Aucun champ coché = aucune écriture.</span>
+</div>
+</form>
+<script>
+function majCandidat() {
+  const radios = [...document.querySelectorAll('input[name="candidat_sel"]')];
+  const idx = radios.findIndex(r => r.checked);
+  const details = document.querySelectorAll('.cand-detail');
+  details.forEach((d, i) => d.hidden = i !== idx);
+  document.getElementById('candidat-id').value = radios[idx].value;
+}
+function rejeter() {
+  if (!confirm('Rejeter tous les candidats de cet album ? (aucune écriture, annulable en relançant la recherche)')) return;
+  fetch('/enrichissement/album/{{ a.id }}/rejeter', {method: 'POST'})
+    .then(r => r.json()).then(d => { alert((d.infos || [d.erreur || 'ok']).join('
+')); location.reload(); });
+}
+</script>
+{% endif %}
+{% endblock %}

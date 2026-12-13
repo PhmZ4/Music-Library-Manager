@@ -203,3 +203,79 @@ def pochette_lire(chemin: str):
         if frames:
             return frames[0].data, frames[0].mime
     return None
+
+
+# ----------------------------------------------------------------------
+# Identifiants MusicBrainz (D1)
+# ----------------------------------------------------------------------
+
+# FLAC/Vorbis : clés conventionnelles ; DSF/WAV : frames TXXX avec description.
+MBID_VORBIS = {"mbid_album": "musicbrainz albumid", "mbid_piste": "musicbrainz trackid"}
+MBID_TXXX = {"mbid_album": "MusicBrainz Album Id", "mbid_piste": "MusicBrainz Track Id"}
+
+
+def _txxx_value(t, desc: str):
+    """Valeur d'une frame TXXX par description (insensible à la casse)."""
+    try:
+        frames = t.getall("TXXX")
+    except Exception:
+        return None
+    for fr in frames:
+        if (getattr(fr, "desc", "") or "").lower() == desc.lower():
+            txt = getattr(fr, "text", None)
+            if isinstance(txt, (list, tuple)):
+                return str(txt[0]).strip() if txt else None
+            return str(txt).strip() if txt else None
+    return None
+
+
+def ecrire_mbid(chemin: str, mbid_album: str | None = None,
+                mbid_piste: str | None = None) -> list:
+    """Écrit les identifiants MusicBrainz (D1) dans le fichier.
+
+    Retourne les changements réellement appliqués :
+    [(champ, ancienne_valeur, nouvelle_valeur), ...]
+    """
+    a, ext = _ouvrir(chemin)
+    if a.tags is None:
+        a.add_tags()
+    plan = []
+    for champ, mbid in (("mbid_album", mbid_album), ("mbid_piste", mbid_piste)):
+        if not mbid:
+            continue
+        ancienne = _lire_mbid(a, champ, ext)
+        if ancienne == mbid:
+            continue
+        plan.append((champ, ancienne, mbid))
+    if not plan:
+        return []
+    for champ, ancienne, v in plan:
+        if ext == ".flac":
+            a.tags[MBID_VORBIS[champ]] = v
+        else:
+            from mutagen.id3 import TXXX
+            try:
+                a.tags.delall("TXXX")
+            except Exception:
+                pass
+            for c2, v2 in (("mbid_album", mbid_album), ("mbid_piste", mbid_piste)):
+                if not v2:
+                    continue
+                ancienne2 = _lire_mbid(a, c2, ext)
+                if c2 != champ and ancienne2 == v2:
+                    continue  # déjà écrit et inchangé
+                a.tags.add(TXXX(encoding=3, desc=MBID_TXXX[c2], text=v2))
+    a.save()
+    return plan
+
+
+def _lire_mbid(a, champ: str, ext: str):
+    t = a.tags
+    if t is None:
+        return None
+    if ext == ".flac":
+        v = t.get(MBID_VORBIS[champ])
+        if isinstance(v, (list, tuple)):
+            return str(v[0]).strip() if v else None
+        return str(v).strip() if v else None
+    return _txxx_value(t, MBID_TXXX[champ])

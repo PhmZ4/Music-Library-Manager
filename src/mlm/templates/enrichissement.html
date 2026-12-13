@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Enrichissement — MLM{% endblock %}
+{% block content %}
+<h1>Enrichissement des métadonnées</h1>
+<p class="muet">Albums incomplets, en quarantaine ou sans pochette. Recherche MusicBrainz,
+vérification côte à côte, validation champ par champ — aucune écriture sans votre accord.</p>
+{% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+
+<div class="onglets">
+  <a href="/enrichissement" class="{{ 'actif' if filtres=='' }}">Tous ({{ s.sans + s.candidats }})</a>
+  <a href="/enrichissement?filtres=sans" class="{{ 'actif' if filtres=='sans' }}">À rechercher ({{ s.sans }})</a>
+  <a href="/enrichissement?filtres=candidats" class="{{ 'actif' if filtres=='candidats' }}">Candidats trouvés ({{ s.candidats }})</a>
+</div>
+
+<table>
+<thead><tr><th>Artiste</th><th>Album</th><th>Statut</th><th>Candidat</th><th></th></tr></thead>
+<tbody>
+{% for a in rows %}
+<tr>
+  <td>{{ a.artiste or '—' }}</td>
+  <td><a href="/albums/{{ a.id }}">{{ a.titre }}</a>
+      {% if not a.annee %}<span class="badge badge-warn">année ?</span>{% endif %}
+      {% if not a.genre %}<span class="badge badge-warn">genre ?</span>{% endif %}
+      {% if not a.chemin_pochette %}<span class="badge badge-warn">pochette ?</span>{% endif %}
+      {% if a.statut == 'quarantaine' %}<span class="badge badge-ko">quarantaine</span>
+      {% elif a.statut == 'incomplet' %}<span class="badge badge-warn">incomplet</span>{% endif %}</td>
+  <td>{% if a.statut != 'ok' %}{{ a.statut }}{% else %}—{% endif %}</td>
+  <td>{% if a.cand_id %}<span class="badge {{ 'badge-ok' if a.cand_score >= 60 else 'badge-warn' }}">score {{ a.cand_score }}</span>
+      {% else %}—{% endif %}</td>
+  <td class="actions">
+    {% if a.cand_id %}
+    <a class="bouton" href="/enrichissement/album/{{ a.id }}">Comparer</a>
+    <form method="post" action="/enrichissement/{{ a.id }}/rechercher" class="inline">
+      <button type="submit" class="bouton discret">Re-rechercher</button>
+    </form>
+    {% else %}
+    <form method="post" action="/enrichissement/{{ a.id }}/rechercher" class="inline">
+      <button type="submit" class="bouton">Rechercher sur MusicBrainz</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% if not rows %}<p class="muet">Aucun album à enrichir — bibliothèque complète. 🎉</p>{% endif %}
+{% endblock %}
