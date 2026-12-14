@@ -82,10 +82,15 @@ journalisée (onglet Journal, source « musicbrainz ») et peut y être annulée
 
 <div class="ligne">
   <button type="submit" class="bouton">Valider et appliquer</button>
-  <button type="button" class="bouton danger" onclick="rejeter()">Rejeter les candidats</button>
   <span class="muet">Aucun champ coché = aucune écriture.</span>
 </div>
 </form>
+<div class="ligne">
+  <form method="post" action="/enrichissement/album/{{ a.id }}/rejeter" class="inline"
+        onsubmit="return confirm('Rejeter tous les candidats de cet album ? (aucune écriture, annulable en relançant la recherche)')">
+    <button type="submit" class="bouton danger">Rejeter les candidats</button>
+  </form>
+</div>
 <script>
 function majCandidat() {
   const radios = [...document.querySelectorAll('input[name="candidat_sel"]')];
@@ -93,12 +98,6 @@ function majCandidat() {
   const details = document.querySelectorAll('.cand-detail');
   details.forEach((d, i) => d.hidden = i !== idx);
   document.getElementById('candidat-id').value = radios[idx].value;
-}
-function rejeter() {
-  if (!confirm('Rejeter tous les candidats de cet album ? (aucune écriture, annulable en relançant la recherche)')) return;
-  fetch('/enrichissement/album/{{ a.id }}/rejeter', {method: 'POST'})
-    .then(r => r.json()).then(d => { alert((d.infos || [d.erreur || 'ok']).join('
-')); location.reload(); });
 }
 </script>
 {% endif %}
