@@ -1184,7 +1184,9 @@ def enrich_rejeter(album_id: int):
         (album_id,)).rowcount
     c.commit()
     c.close()
-    return JSONResponse({"ok": True, "infos": [f"{n} candidat(s) rejeté(s)"]})
+    return RedirectResponse(
+        f"/enrichissement/album/{album_id}?msg=" + quote(f"{n} candidat(s) rejeté(s)"),
+        status_code=303)
 
 
 @app.get("/api/enrichissement/etats")
