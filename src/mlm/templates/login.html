@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion — Music-Library-Manager</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<div class="login">
+  <div class="login-marque">♪ Music-Library-Manager</div>
+  <h1>Connexion</h1>
+  {% if erreur %}<div class="encart ko">{{ erreur }}</div>{% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="mdepasse">Mot de passe</label>
+    <input type="password" id="mdepasse" name="mot_de_passe" autofocus
+           autocomplete="current-password" required>
+    <button type="submit">Se connecter</button>
+  </form>
+  <p class="muet petit">Bibliothèque locale — accès réseau privé uniquement.</p>
+</div>
+</body>
+</html>

@@ -1,2 +1,5 @@
+# Secrets locaux (jamais versionnés)
+.env
+# Python
 __pycache__/
 *.pyc
