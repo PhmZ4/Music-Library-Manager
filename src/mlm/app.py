@@ -12,19 +12,79 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, doublons, enrichissement, formatage, iso, tags
+from . import auth, config, db, doublons, enrichissement, formatage, iso, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.6.0")
+app = FastAPI(title="Music-Library-Manager", version="0.7.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
 templates.env.filters["duree_totale"] = formatage.duree_totale
 templates.env.filters["format_audio"] = lambda v, sr, bd, dsd: formatage.format_audio(v, sr, bd, dsd)
+
+
+# Fichiers statiques (style.css — le montage manquait : les pages étaient sans
+# style, corrigé avec l'accès LAN, docs/rapports/lan-access.md)
+app.mount("/static",
+          StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")),
+          name="static")
+
+
+def _next_url(valeur: str) -> str:
+    """Sanitize du paramètre next (relative uniquement, pas de schéma)."""
+    if valeur.startswith("/") and not valeur.startswith("//") and "\\" not in valeur:
+        return valeur
+    return "/"
+
+
+@app.middleware("http")
+async def _auth(request: Request, call_next):
+    """Protège l'application quand MLM_PASSWORD est défini (accès LAN).
+
+    Ouverts sans session : /login, /static/*, /api/admin/sante (healthcheck).
+    """
+    if not auth.actif():
+        return await call_next(request)
+    chemin = request.url.path
+    if chemin == "/login" or chemin.startswith("/static") or chemin == "/api/admin/sante":
+        return await call_next(request)
+    if auth.token_valide(request.cookies.get(auth.COOKIE)):
+        return await call_next(request)
+    if chemin.startswith("/api/"):
+        return JSONResponse({"erreur": "non authentifié"}, status_code=401)
+    return RedirectResponse(f"/login?next={quote(_next_url(chemin))}", status_code=302)
+
+
+@app.get("/login")
+def login_page(request: Request, next: str = "/"):
+    return templates.TemplateResponse(
+        request, "login.html", _ctx(request, next=_next_url(next), erreur=None))
+
+
+@app.post("/login")
+def login_submit(request: Request, next: str = Form("/"), mot_de_passe: str = Form("")):
+    cible = _next_url(next)
+    if auth.verifier_mot_de_pass(mot_de_passe):
+        r = RedirectResponse(cible, status_code=302)
+        r.set_cookie(auth.COOKIE, auth.creer_token(), max_age=auth.DUREE_SESSION_S,
+                     httponly=True, samesite="lax", path="/")
+        return r
+    return templates.TemplateResponse(
+        request, "login.html", _ctx(request, next=cible, erreur="Mot de passe incorrect."),
+        status_code=401)
+
+
+@app.post("/logout")
+def logout():
+    r = RedirectResponse("/login", status_code=302)
+    r.delete_cookie(auth.COOKIE, path="/")
+    return r
+
 
 CHAMPS_PISTE = ["titre", "num_piste", "num_disque", "annee", "genre", "compositeur"]
 CHAMPS_ALBUM = ["titre", "artiste", "annee", "genre"]
@@ -33,7 +93,7 @@ POUCHETTE_MAX = 1000  # px (cadrage D3)
 
 
 def _ctx(request, **extra):
-    return {"version": "0.6", **extra}
+    return {"version": "0.7", **extra}
 
 
 def _q(pattern: str) -> str:

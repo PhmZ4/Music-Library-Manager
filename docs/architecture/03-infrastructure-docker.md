@@ -8,7 +8,7 @@ Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extrac
 |---|---|---|
 | Base | `python:3.12-slim` | Surface réduite, pip natif |
 | Binaire externe | `sacd_extract` (compilé dans l'image, outil de référence pour SACD ISO) | F8 |
-| Écoute | `127.0.0.1:8080` uniquement | Pas d'accès public (cadrage §2). Compose : `ports: ["127.0.0.1:8080:8080"]` — même le bridge est limité à la boucle locale du serveur ; l'accès passe par tunnel SSH |
+| Écoute | `8080:8080` (interface LAN du serveur) + authentification par mot de passe | Pas d'accès public (cadrage §2) : le serveur n'a que son IP privée ; l'app est protégée par `MLM_PASSWORD` (session signée 7 jours, cookie HttpOnly). Tunnel SSH reste possible en parallèle. Changement documenté dans docs/rapports/lan-access.md |
 | User | `appuser` (uid 1000) | Volume réel : `/media/philippe/ExtDisk/Music` en `root:root` mode 777 — accessible en écriture par n'importe quel uid (vérifié phase 0) ; uid 1000 (philippe) retenu |
 | Redémarrage | `restart: unless-stopped` | Disponibilité (cadrage §10) |
 | Temps | UTC | Tous les horodatages de base/journaux en UTC |
@@ -67,21 +67,32 @@ Points d'attention :
 Voir `docker/docker-compose.yml`. Résumé :
 
 - service unique `mlm`, image construite depuis `docker/Dockerfile`
-- `ports: ["127.0.0.1:8080:8080"]`
+- `ports: ["8080:8080"]` — interface LAN du serveur uniquement (pas d'accès public : le serveur n'a que son IP privée)
+- `env_file: .env` (local, non versionné) : contient `MLM_PASSWORD` — sans cette variable, l'authentification est désactivée et l'accès se limite à la boucle locale du serveur
 - volumes : `/media/philippe/ExtDisk/Music:/music`, `/home/philippe/mlm/data:/data`
 - `restart: unless-stopped`
-- pas de réseau exposé, pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
+- pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
 
 ## 6. Accès utilisateur
 
-Mode principal : tunnel SSH depuis la machine de travail :
+Mode principal : réseau privé (LAN), depuis n'importe quel poste du réseau :
+
+```
+http://192.168.0.190:8080
+```
+
+- Mot de passe demandé à l'ouverture (session 7 jours, cookie `mlm_session` HttpOnly ; bouton « Déconnexion » dans le menu)
+- L'application n'est joignable que via l'IP privée du serveur — aucune exposition publique (pas de routage, pas de DNS, pas de port vers l'extérieur)
+- Le mot de passe vit dans `/home/philippe/mlm/.env` (non versionné) : `MLM_PASSWORD=...` ; pour le changer : éditer le fichier puis `docker compose up -d`
+- Les tokens de session sont signés (HMAC dérivé du mot de passe par PBKDF2) : pas de session stockée, un changement de mot de passe invalide automatiquement toutes les sessions
+- `/api/admin/sante` reste ouvert sans session (utilisé par le healthcheck Docker) : il ne renvoie que des compteurs, aucune donnée de catalogue
+
+Mode alternatif : tunnel SSH (identique, passe par le mot de passe de l'app si `MLM_PASSWORD` est défini) :
 
 ```bash
 ssh -L 8080:127.0.0.1:8080 philippe@192.168.0.190
 # puis ouvrir http://127.0.0.1:8080
 ```
-
-Mode secondaire (réseau local seulement, au choix) : `ports: ["192.168.x.y:8080:8080"]` dans le compose — à activer uniquement si le tunnel est insuffisant ; documenté comme moins sûr (aucune authentification dans l'application, monousers).
 
 ## 7. Sauvegarde et exploitation
 

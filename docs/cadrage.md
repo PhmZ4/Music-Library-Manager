@@ -10,8 +10,8 @@ Bibliothèque : ~2 300 albums (estimation 15 000–30 000 pistes), formats WAV, 
 
 **Établi :**
 - Serveur Linux, accès direct au disque, un seul conteneur Docker
-- Pas d'accès public : écoute sur `127.0.0.1`, accès par tunnel SSH (ou réseau local)
-- Monousers, sans authentification, hors périmètre RGPD
+- Pas d'accès public : exposition limitée au réseau privé du serveur (LAN, `8080`), protégée par mot de passe unique ; tunnel SSH possible en parallèle
+- Monousers, authentification par mot de passe unique (variable `MLM_PASSWORD`, session 7 jours), hors périmètre RGPD
 - Structure existante `Music/Genre/Artiste/Album` conservée : **aucun fichier existant n'est renommé ni déplacé**
 - Pochette d'album : fichier jpg/png nommé d'après l'album, dans le dossier de l'album
 - Rescan LMS : manuel, déclenché par l'utilisateur après modifications (D10)
@@ -66,7 +66,7 @@ flowchart TD
     API -.->|"rescan manuel après modifications"| LMS["Lyrion Music Server"]
 ```
 
-Un seul conteneur (Python, `mutagen`, `sacd_extract`), file de jobs séquentielle (un job à la fois pour éviter les conflits d'écriture), écoute sur `127.0.0.1`.
+Un seul conteneur (Python, `mutagen`, `sacd_extract`), file de jobs séquentielle (un job à la fois pour éviter les conflits d'écriture), exposition LAN protégée par mot de passe (docs/rapports/lan-access.md).
 
 ## 6. Modèle de données (brouillon)
 
@@ -129,7 +129,7 @@ Principe directeur (D11) : **tout ce qui demande une décision humaine est regro
 - **Sauvegarde** : base SQLite + journaux, sauvegarde quotidienne (`sqlite3 .backup`), rétention 7 jours
 - **Journalisation** : logs applicatifs + journal des écritures de tags + journal des jobs ISO
 - **Disponibilité** : conteneur unique, redémarrage automatique
-- **Sécurité** : écoute `127.0.0.1` uniquement, aucune exposition publique
+- **Sécurité** : aucune exposition publique — écoute sur l'interface LAN du serveur uniquement, authentification par mot de passe (session signée 7 jours, cookie HttpOnly), mot de passe stocké hors dépôt (`.env` non versionné)
 - **Quarantaine** : compteur d'albums en attente de classement visible en permanence dans le catalogue
 - **Rappel LMS** : bannière « rescan LMS à faire » après extraction ISO et après lots de mise à jour de tags (procédure manuelle, D10)
 

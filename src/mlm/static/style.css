@@ -74,3 +74,16 @@ table.iso-jobs td { vertical-align:top; }
 .actions-doublon form { display:inline-block; margin:0 10px 4px 0; }
 button:disabled { opacity:.4; cursor:not-allowed; }
 .corbeille-section { margin-top:28px; border-top:1px solid var(--bord); padding-top:12px; }
+/* --- login (accès LAN) --- */
+.login-body { display:flex; align-items:center; justify-content:center; min-height:100vh; }
+.login { width:100%; max-width:340px; background:var(--bg2); border:1px solid var(--bord); border-radius:10px; padding:28px; }
+.login-marque { color:var(--acc); font-weight:700; font-size:15px; margin-bottom:14px; }
+.login h1 { font-size:20px; margin:0 0 14px; }
+.login form { display:flex; flex-direction:column; gap:10px; }
+.login label { font-size:13px; color:var(--muet); }
+.login input { width:100%; }
+.login .petit { margin-top:14px; }
+.deconnexion { float:none; }
+nav form.deconnexion { display:inline; margin-left:18px; }
+nav form.deconnexion button { background:none; border:none; color:var(--fg); font-size:14px; padding:0; cursor:pointer; }
+nav form.deconnexion button:hover { color:var(--acc); }

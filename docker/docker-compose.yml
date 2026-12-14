@@ -1,11 +1,16 @@
 # Music-Library-Manager
-# Accès : tunnel SSH recommandé (docs/architecture/03-infrastructure-docker.md §6)
+# Accès : réseau privé (LAN) — http://IP_SERVEUR:8080 avec mot de passe
+#   (docs/rapports/lan-access.md). Le tunnel SSH reste possible en parallèle :
 #   ssh -L 8080:127.0.0.1:8080 user@serveur  puis  http://127.0.0.1:8080
 #
 # Chemins hôte réels (relevés phase 0 / 1) :
 #   - musique : /media/philippe/ExtDisk/Music (USB /dev/sdb2)
 #   - données : /home/philippe/mlm/data (base en /data/mlm.db dans le conteneur)
 #   - uid musique = 1000 (philippe)
+#
+# Mot de passe : variable MLM_PASSWORD lue depuis un .env local (non versionné,
+# créé dans le même répertoire que ce compose — cf. docs/rapports/lan-access.md).
+# Sans MLM_PASSWORD, l'authentification est désactivée (boucle locale uniquement).
 services:
   mlm:
     build:
@@ -14,11 +19,15 @@ services:
     image: mlm:latest
     container_name: mlm
     ports:
-      # Boucle locale uniquement — pas d'accès public (cadrage §2)
-      - "127.0.0.1:8080:8080"
+      # Interface LAN du serveur — pas d'accès public (le serveur n'a que son
+      # IP privée ; cadrage §2 « pas d'accès public » conservé, changement
+      # documenté dans docs/cadrage.md et docs/rapports/lan-access.md)
+      - "8080:8080"
     volumes:
       - /media/philippe/ExtDisk/Music:/music  # bibliothèque (RW) — relevé phase 0
       - /home/philippe/mlm/data:/data       # base SQLite + sauvegardes + logs de jobs (réel : /opt nécessite root)
+    env_file:
+      - .env
     environment:
       MLM_MUSIC_ROOT: /music
       MLM_MUSIC_HOST_PREFIX: /media/philippe/ExtDisk/Music
