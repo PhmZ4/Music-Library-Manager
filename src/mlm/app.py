@@ -825,7 +825,7 @@ def _nom_artistes_dossier(dossier: str) -> str:
 
 
 @app.get("/enrichissement")
-def enrich_liste(request: Request, filtres: str = ""):
+def enrich_liste(request: Request, filtres: str = "", msg: str = ""):
     c = db.connect()
     where = ("(a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)")
     args = []
@@ -855,7 +855,7 @@ def enrich_liste(request: Request, filtres: str = ""):
     c.close()
     return templates.TemplateResponse(
         request, "enrichissement.html",
-        _ctx(request, rows=rows, filtres=filtres, s=stats, erreur=None))
+        _ctx(request, rows=rows, filtres=filtres, s=stats, msg=msg))
 
 
 def _candidates_api(album, pistes) -> list:
@@ -904,11 +904,14 @@ def _candidates_api(album, pistes) -> list:
 
 @app.post("/enrichissement/{album_id}/rechercher")
 def enrich_rechercher(album_id: int):
+    """Recherche MusicBrainz depuis le formulaire (HTML, pas d'API) :
+    redirige vers la comparaison en succès, vers la liste avec message sinon."""
     c = db.connect()
     album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
     if not album:
         c.close()
-        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+        return RedirectResponse("/enrichissement?msg=" + quote("Album introuvable"),
+                                status_code=303)
     pistes = c.execute(
         "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
         (album_id,)).fetchall()
@@ -916,11 +919,16 @@ def enrich_rechercher(album_id: int):
         candidats = _candidates_api(album, pistes)
     except enrichissement.ErreurMB as e:
         c.close()
-        return JSONResponse({"erreur": str(e)}, status_code=502)
+        return RedirectResponse(
+            "/enrichissement?msg=" + quote(
+                f"MusicBrainz indisponible ({str(e)[:80]}) — réessayez plus tard"),
+            status_code=303)
     if not candidats:
         c.close()
-        return JSONResponse(
-            {"erreur": "aucun candidat trouvé sur MusicBrainz — album laissé tel quel (D11)"})
+        return RedirectResponse(
+            "/enrichissement?msg=" + quote(
+                "Aucun candidat trouvé sur MusicBrainz — album laissé tel quel (D11)"),
+            status_code=303)
     # Candidats précédents : passés en 'obsolete' (pas de suppression, D11)
     c.execute("UPDATE enrich_candidates SET statut='obsolete' WHERE album_id=? AND statut='en_attente'",
               (album_id,))
@@ -932,12 +940,11 @@ def enrich_rechercher(album_id: int):
              "en_attente", _now()))
     c.commit()
     c.close()
-    return JSONResponse({"ok": True, "n": len(candidats),
-                         "meilleur": candidats[0]["score"]})
+    return RedirectResponse(f"/enrichissement/album/{album_id}", status_code=303)
 
 
 @app.get("/enrichissement/album/{album_id}")
-def enrich_album(request: Request, album_id: int):
+def enrich_album(request: Request, album_id: int, msg: str = ""):
     c = db.connect()
     album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
     if not album:
@@ -959,7 +966,7 @@ def enrich_album(request: Request, album_id: int):
     return templates.TemplateResponse(
         request, "enrichissement_album.html",
         _ctx(request, a=album, art=artist, tracks=tracks, candidats=data,
-             champs=CHAMPS_ENRICH, infos=[], erreur=None,
+             champs=CHAMPS_ENRICH, msg=msg,
              pochette_url=(data[0]["pochette_url"] if data else None)))
 
 
@@ -974,18 +981,22 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
     MBID dans les tags (D1), pochette CAA (D3), sortie de quarantaine (§9.6)."""
     champs = set(champs) & set(CHAMPS_ENRICH)
     if not champs:
-        return JSONResponse({"erreur": "aucun champ à appliquer"})
+        return RedirectResponse(
+            f"/enrichissement/album/{album_id}?msg=" + quote(
+                "Aucun champ coché — aucune écriture"), status_code=303)
     c = db.connect()
     album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
     if not album:
         c.close()
-        return JSONResponse({"erreur": "album introuvable"}, status_code=404)
+        return RedirectResponse("/enrichissement?msg=" + quote("Album introuvable"),
+                                status_code=303)
     cand_row = c.execute(
         "SELECT * FROM enrich_candidates WHERE id=? AND album_id=? AND statut='en_attente'",
         (candidat_id, album_id)).fetchone()
     if not cand_row:
         c.close()
-        return JSONResponse({"erreur": "candidat introuvable (déjà validé ou rejeté ?)"}, status_code=404)
+        return RedirectResponse("/enrichissement?msg=" + quote(
+            "Candidat introuvable (déjà validé ou rejeté ?)"), status_code=303)
     cand = json.loads(cand_row["proposition"])
     tracks = c.execute(
         "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
@@ -1153,11 +1164,15 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
         _demande_rescan(c)
         c.commit()
         c.close()
-        return JSONResponse({"ok": True, "infos": infos, "erreurs": erreurs})
+        msg = " · ".join(infos) + (f" — {len(erreurs)} erreur(s)" if erreurs else "")
+        return RedirectResponse(
+            f"/enrichissement/album/{album_id}?msg=" + quote(msg), status_code=303)
     except Exception as e:
         c.rollback()
         c.close()
-        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
+        return RedirectResponse(
+            f"/enrichissement/album/{album_id}?msg=" + quote(
+                f"Échec de la validation : {str(e)[:120]}"), status_code=303)
 
 
 

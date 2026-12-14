@@ -2,8 +2,7 @@
 {% block title %}Enrichir — {{ a.titre }} — MLM{% endblock %}
 {% block content %}
 <p><a href="/enrichissement">← Enrichissement</a> · <a href="/albums/{{ a.id }}">page album</a></p>
-{% if infos %}<div class="encart ok">{% for i in infos %}<p>{{ i }}</p>{% endfor %}</div>{% endif %}
-{% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+{% if msg %}<div class="encart {% if msg.startswith('Échec') or msg.startswith('Aucun') or msg.startswith('Album introuvable') or msg.startswith('Candidat introuvable') or msg.startswith('MusicBrainz') %}ko{% else %}ok{% endif %}"><p>{{ msg }}</p></div>{% endif %}
 
 <h1>Enrichissement — {{ a.titre }} <small class="muet">({{ art.nom if art else 'artiste ?' }})</small></h1>
 

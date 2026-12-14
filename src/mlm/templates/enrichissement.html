@@ -4,7 +4,7 @@
 <h1>Enrichissement des métadonnées</h1>
 <p class="muet">Albums incomplets, en quarantaine ou sans pochette. Recherche MusicBrainz,
 vérification côte à côte, validation champ par champ — aucune écriture sans votre accord.</p>
-{% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+{% if msg %}<div class="encart {% if msg.startswith('Échec') or msg.startswith('Aucun') or msg.startswith('Album introuvable') or msg.startswith('Candidat introuvable') or msg.startswith('MusicBrainz') %}ko{% else %}ok{% endif %}"><p>{{ msg }}</p></div>{% endif %}
 
 <div class="onglets">
   <a href="/enrichissement" class="{{ 'actif' if filtres=='' }}">Tous ({{ s.sans + s.candidats }})</a>
