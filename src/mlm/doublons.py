@@ -126,6 +126,20 @@ def lancer_hash() -> dict:
 
 
 def _job_hash(job_id: int):
+    """Wrapper (vague 1, P1.2) : toute exception inattendue fait passer le job
+    en 'echec' — sans ça il reste 'en_cours' pour toujours et bloque tout
+    re-lancement."""
+    try:
+        _job_hash_exec(job_id)
+    except Exception as e:
+        _log(f"job hash {job_id} : ERREUR INATTENDUE {e}")
+        try:
+            _job_fin(job_id, "echec", f"erreur inattendue : {str(e)[:200]}")
+        except Exception:
+            pass
+
+
+def _job_hash_exec(job_id: int):
     c = db.connect()
     rows = c.execute(
         "SELECT id, chemin FROM tracks WHERE hash IS NULL AND statut != 'manquant'"
@@ -186,6 +200,19 @@ def lancer_mesure(track_ids: list) -> dict:
 
 
 def _job_mesure(job_id: int, track_ids: list):
+    """Wrapper (vague 1, P1.2) : idem _job_hash — jamais de job 'en_cours'
+    bloqué pour toujours."""
+    try:
+        _job_mesure_exec(job_id, track_ids)
+    except Exception as e:
+        _log(f"job mesure {job_id} : ERREUR INATTENDUE {e}")
+        try:
+            _job_fin(job_id, "echec", f"erreur inattendue : {str(e)[:200]}")
+        except Exception:
+            pass
+
+
+def _job_mesure_exec(job_id: int, track_ids: list):
     c = db.connect()
     rows = c.execute(
         "SELECT id, chemin FROM tracks WHERE id IN (%s)"
@@ -220,7 +247,7 @@ def _normalise(titre: str) -> str:
 
 
 def _format_libre(fmt, sr, bd, dsd):
-    if fmt == "DSF":
+    if (fmt or "").upper() == "DSF":  # vague 1 P0.2 (idem formatage)
         m = (dsd or 0) // 2822400
         return f"DSD{m * 64 if m else 64}"
     return f"PCM {bd} bits / {sr} Hz" if bd else (fmt or "?")

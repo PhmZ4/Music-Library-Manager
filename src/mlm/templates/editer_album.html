@@ -4,6 +4,7 @@
 <p><a href="/albums/{{ a.id }}">← {{ a.titre }}</a></p>
 {% if infos %}<div class="encart ok">{% for i in infos %}<p>{{ i }}</p>{% endfor %}</div>{% endif %}
 {% if erreur %}<div class="encart ko"><p>{{ erreur }}</p></div>{% endif %}
+{% if msg %}<div class="encart ok"><p>{{ msg }}</p></div>{% endif %}
 
 <h1>Édition des métadonnées — {{ a.titre }}</h1>
 
@@ -27,21 +28,26 @@ Valeur vide = champ conservé tel quel (l'effacement d'un champ passe par la pis
 
 <h2>Pistes</h2>
 <p class="muet">Chaque ligne est enregistrée séparément. Toutes les écritures sont journalisées (onglet Journal).</p>
+{# Vague 1, P0.1 : le <form> imbriqué dans le <tr> est invalide en HTML5 — le
+   parser le hissait hors du DOM, si bien que les boutons « OK » ne soumettaient
+   rien (l'édition piste par piste était morte). Formes vides + attribut
+   form= sur chaque contrôle. #}
+{% for t in tracks %}
+<form id="p-{{ t.id }}" method="post" action="/pistes/{{ t.id }}/editer"></form>
+{% endfor %}
 <table>
 <thead><tr><th>#</th>{% for ch in champs_piste %}<th>{{ ch }}</th>{% endfor %}<th></th></tr></thead>
 <tbody>
 {% for t in tracks %}
 <tr>
   <td class="num">{{ t.num_piste or '—' }}</td>
-  <form method="post" action="/pistes/{{ t.id }}/editer" class="ligne-piste">
-    <td><input type="text" name="titre" value="{{ t.titre or '' }}"></td>
-    <td><input type="text" name="num_piste" value="{{ t.num_piste or '' }}" class="etroit"></td>
-    <td><input type="text" name="num_disque" value="{{ t.num_disque or '' }}" class="etroit"></td>
-    <td><input type="text" name="annee" value="{{ t.annee or '' }}" class="etroit"></td>
-    <td><input type="text" name="genre" value="{{ t.genre or '' }}"></td>
-    <td><input type="text" name="compositeur" value="{{ t.compositeur or '' }}"></td>
-    <td><button type="submit" class="petit">OK</button></td>
-  </form>
+  <td><input type="text" name="titre" form="p-{{ t.id }}" value="{{ t.titre or '' }}"></td>
+  <td><input type="text" name="num_piste" form="p-{{ t.id }}" value="{{ t.num_piste or '' }}" class="etroit"></td>
+  <td><input type="text" name="num_disque" form="p-{{ t.id }}" value="{{ t.num_disque or '' }}" class="etroit"></td>
+  <td><input type="text" name="annee" form="p-{{ t.id }}" value="{{ t.annee or '' }}" class="etroit"></td>
+  <td><input type="text" name="genre" form="p-{{ t.id }}" value="{{ t.genre or '' }}"></td>
+  <td><input type="text" name="compositeur" form="p-{{ t.id }}" value="{{ t.compositeur or '' }}"></td>
+  <td><button type="submit" form="p-{{ t.id }}" class="petit">OK</button></td>
 </tr>
 {% endfor %}
 </tbody>

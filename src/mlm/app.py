@@ -24,7 +24,7 @@ app = FastAPI(title="Music-Library-Manager", version="0.7.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
-templates.env.filters["duree_totale"] = formatage.duree_totale
+templates.env.filters["duree_album"] = formatage.duree_album  # vague 1 P0.3 : duree_album = secondes
 templates.env.filters["format_audio"] = lambda v, sr, bd, dsd: formatage.format_audio(v, sr, bd, dsd)
 
 
@@ -180,14 +180,20 @@ def tableau_de_bord(request: Request):
 @app.get("/artistes")
 def liste_artistes(request: Request, q: str = ""):
     c = db.connect()
+    # Vague 1, P1.7b : n_albums est calculé — la colonne artists.n_albums
+    # n'était jamais maintenue (toujours 0, affichée partout).
     if q:
         rows = c.execute(
-            "SELECT a.*, (SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias "
+            "SELECT a.id, a.nom, a.mbid, "
+            "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
+            "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
             "FROM artists a WHERE a.nom LIKE ? ORDER BY a.nom LIMIT 500",
             (f"%{_q(q)}%",)).fetchall()
     else:
         rows = c.execute(
-            "SELECT a.*, (SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias "
+            "SELECT a.id, a.nom, a.mbid, "
+            "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
+            "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
             "FROM artists a ORDER BY a.nom LIMIT 1100").fetchall()
     initiales = []
     for r in rows:
@@ -215,7 +221,7 @@ def page_artiste(request: Request, artist_id: int):
 
 
 @app.get("/albums/{album_id}")
-def page_album(request: Request, album_id: int):
+def page_album(request: Request, album_id: int, msg: str = ""):
     c = db.connect()
     album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
     if not album:
@@ -227,7 +233,8 @@ def page_album(request: Request, album_id: int):
         (album_id,)).fetchall()
     image = c.execute("SELECT * FROM images WHERE album_id=?", (album_id,)).fetchone()
     c.close()
-    return templates.TemplateResponse(request, "album.html", _ctx(request, a=album, art=artist, tracks=tracks, img=image))
+    return templates.TemplateResponse(request, "album.html",
+                                      _ctx(request, a=album, art=artist, tracks=tracks, img=image, msg=msg))
 
 
 @app.get("/pochettes/{image_id}")
@@ -421,7 +428,7 @@ def api_doublons_etats():
 # ----------------------------------------------------------------------
 
 @app.get("/albums/{album_id}/editer")
-def page_edition_album(request: Request, album_id: int):
+def page_edition_album(request: Request, album_id: int, msg: str = ""):
     c = db.connect()
     album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
     if not album:
@@ -434,13 +441,14 @@ def page_edition_album(request: Request, album_id: int):
     c.close()
     return templates.TemplateResponse(
         request, "editer_album.html",
-        _ctx(request, a=album, art=artist, tracks=tracks, champs_piste=CHAMPS_PISTE, erreur=None, infos=[]))
+        _ctx(request, a=album, art=artist, tracks=tracks, champs_piste=CHAMPS_PISTE,
+             erreur=None, infos=[], msg=msg))
 
 
 @app.post("/albums/{album_id}/editer")
 def editer_album(album_id: int,
                  titre: str = Form(""), artiste: str = Form(""), annee: str = Form(""),
-                 genre: str = Form(""), appliquer_aux_pistes: str = Form("on")):
+                 genre: str = Form(""), appliquer_aux_pistes: str = Form("")):
     """Édition des métadonnées d'album : écriture dans les fichiers + base + journal.
 
     Le titre/année/genre (et l'artiste si modifié) sont écrits dans les tags de toutes
@@ -499,14 +507,29 @@ def editer_album(album_id: int,
         # 3) Base : statut album recalculé
         updated_album = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
         c.execute("UPDATE albums SET statut=? WHERE id=?", (_statut_album(updated_album), album_id))
+        # Vague 1, P1.5 : si l'écriture de fichiers a échoué, la base est
+        # rétablie — elle ne doit jamais diverger des fichiers (l'utilisateur
+        # corrige puis retente).
+        if n_err:
+            c.rollback()
+            c.close()
+            return RedirectResponse(
+                f"/albums/{album_id}/editer?msg=" + quote(
+                    f"{n_err} échec(s) d'écriture — base non mise à jour : "
+                    + " ; ".join(erreurs[:3])), status_code=303)
         c.commit()
+        c.close()
+        # Vague 1, P0.4 : retour HTML (le POST vient d'un formulaire, pas d'un
+        # client API) — le JSON brut naviguait la page vers du texte.
+        msg = (f"enregistré — {n_ok} fichier(s) mis à jour dans les tags" if album_vals
+               else "aucun champ d'album saisi — aucune écriture")
+        return RedirectResponse(f"/albums/{album_id}/editer?msg=" + quote(msg),
+                                status_code=303)
     except Exception as e:
         c.rollback()
         c.close()
-        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
-    c.close()
-    return JSONResponse({"erreurs": erreurs,
-                         "fichiers_ok": n_ok, "fichiers_erreur": n_err}, status_code=200)
+        return RedirectResponse(f"/albums/{album_id}/editer?msg=" + quote(
+            f"Échec : {str(e)[:200]}"), status_code=303)
 
 
 @app.post("/pistes/{track_id}/editer")
@@ -526,7 +549,9 @@ def editer_piste(track_id: int,
             valeurs[champ] = locals()[champ]
     try:
         if not _chemin_ok(t["chemin"]):
-            return JSONResponse({"erreur": "chemin invalide"}, status_code=400)
+            return RedirectResponse(
+                f"/albums/{t['album_id']}/editer?msg=" + quote("chemin invalide"),
+                status_code=303)
         changes = tags.ecrire(db.container_path(t["chemin"]), valeurs)
         if changes:
             _journal(c, "piste", t["id"], t["chemin"], changes)
@@ -547,12 +572,18 @@ def editer_piste(track_id: int,
         if a:
             c.execute("UPDATE albums SET statut=? WHERE id=?", (_statut_album(a), t["album_id"]))
         c.commit()
-        return JSONResponse({"ok": True, "changements": [list(x) for x in changes]})
+        c.close()
+        # Vague 1, P0.4 : retour HTML au formulaire (303 + message en page)
+        msg = (f"piste enregistrée — {len(changes)} champ(s) écrit(s) dans le fichier"
+               if changes else "aucun changement sur cette piste")
+        return RedirectResponse(
+            f"/albums/{t['album_id']}/editer?msg=" + quote(msg), status_code=303)
     except Exception as e:
         c.rollback()
         c.close()
-        return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
-    c.close()
+        return RedirectResponse(
+            f"/albums/{t['album_id']}/editer?msg=" + quote(
+                f"Échec : {str(e)[:200]}"), status_code=303)
 
 
 # ----------------------------------------------------------------------
@@ -568,7 +599,7 @@ def _nommer_pochette(nom_album: str) -> str:
 @app.post("/albums/{album_id}/pochette")
 def remplacer_pochette(album_id: int,
                        fichier: UploadFile = File(None),
-                       integrer: str = Form("on")):
+                       integrer: str = Form("")):
     """Remplace la pochette externe de l'album (JPEG ~1000 px, nommée d'après l'album, D3).
 
     Si `integrer` est coché : la pochette est aussi intégrée dans les tags
@@ -581,14 +612,16 @@ def remplacer_pochette(album_id: int,
         return JSONResponse({"erreur": "album introuvable"}, status_code=404)
     if fichier is None:
         c.close()
-        return JSONResponse({"erreur": "aucun fichier envoyé"}, status_code=400)
+        return RedirectResponse(
+            f"/albums/{album_id}?msg=" + quote("aucun fichier envoyé"), status_code=303)
     data = fichier.file.read()
     try:
         im = Image.open(io.BytesIO(data))
         im.load()
     except (UnidentifiedImageError, OSError):
         c.close()
-        return JSONResponse({"erreur": "fichier image non reconnu"}, status_code=400)
+        return RedirectResponse(
+            f"/albums/{album_id}?msg=" + quote("fichier image non reconnu"), status_code=303)
     # Normalisation : JPEG, max 1000 px
     if im.width > POUCHETTE_MAX or im.height > POUCHETTE_MAX:
         im.thumbnail((POUCHETTE_MAX, POUCHETTE_MAX))
@@ -602,7 +635,8 @@ def remplacer_pochette(album_id: int,
     dossier = db.container_path(album["dossier"])
     if not dossier.startswith(db.music_root().rstrip("/")) or not os.path.isdir(dossier):
         c.close()
-        return JSONResponse({"erreur": "dossier album inaccessible"}, status_code=400)
+        return RedirectResponse(
+            f"/albums/{album_id}?msg=" + quote("dossier album inaccessible"), status_code=303)
     cible_host = os.path.join(album["dossier"], _nommer_pochette(album["titre"] or os.path.basename(album["dossier"])))
     cible = db.container_path(cible_host)
     try:
@@ -610,7 +644,9 @@ def remplacer_pochette(album_id: int,
             f.write(jpeg)
     except OSError as e:
         c.close()
-        return JSONResponse({"erreur": f"écriture échouée : {str(e)[:120]}"}, status_code=500)
+        return RedirectResponse(
+            f"/albums/{album_id}?msg=" + quote(
+                f"écriture échouée : {str(e)[:120]}"), status_code=303)
 
     # Base : remplacer l'image (l'ancienne image externe reste sur disque : pas de suppression, D11)
     old_img = c.execute("SELECT * FROM images WHERE album_id=?", (album_id,)).fetchone()
@@ -638,7 +674,9 @@ def remplacer_pochette(album_id: int,
         infos.append(f"intégrée dans {n_ok} pistes" + (f", {n_err} échecs" if n_err else ""))
     c.commit()
     c.close()
-    return JSONResponse({"ok": True, "infos": infos})
+    # Vague 1, P0.4 : retour HTML au formulaire (303 + message en page)
+    return RedirectResponse(f"/albums/{album_id}?msg=" + quote(" · ".join(infos)),
+                            status_code=303)
 
 
 # ----------------------------------------------------------------------
@@ -1144,7 +1182,16 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
                 if res.get("ok"):
                     infos += res.get("infos", [])
                     c.execute("UPDATE albums SET statut='ok' WHERE id=?", (album_id,))
-                    c.execute("UPDATE tracks SET statut='ok' WHERE album_id=?", (album_id,))
+                    # Vague 1, P1.6 : lever la quarantaine = RECALCULER chaque
+                    # statut (une piste sans titre/n° reste 'incomplet') —
+                    # l'ancienne écriture forçait 'ok' sur toutes les pistes.
+                    for t in tracks:
+                        t3 = c.execute(
+                            "SELECT titre, num_piste FROM tracks WHERE id=?",
+                            (t["id"],)).fetchone()
+                        c.execute("UPDATE tracks SET statut=? WHERE id=?",
+                                  (_statut_piste(t3["titre"], t3["num_piste"], "ok"),
+                                   t["id"]))
                 elif res.get("conflit"):
                     erreurs.append(f"conflit de destination ({res['destination']}) — "
                                    f"album non déplacé, litige créé (reste en quarantaine)")

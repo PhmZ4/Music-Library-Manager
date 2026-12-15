@@ -122,11 +122,13 @@ def _dossiers_albums(arbre: Path):
     return albums
 
 
-def indexer_arbre(c, arbre_host: str) -> dict:
+def indexer_arbre(c, arbre_host: str, iso_job_id: int | None = None) -> dict:
     """Indexe (régénère) l'arbre `arbre_host` (chemin hôte) dans la base.
 
     Retourne {"albums": n, "pistes": n, "erreurs": [ (fichier, message), ... ]}.
     L'appelant tient le curseur `c` et fait le commit.
+    iso_job_id : job ISO d'origine des extraits (vague 1, P1.7c — la colonne
+    tracks.iso_job_id n'était jamais remplie).
     """
     from . import db
 
@@ -140,12 +142,16 @@ def indexer_arbre(c, arbre_host: str) -> dict:
     if not arbre.is_dir():
         raise ValueError(f"arbre inaccessible : {arbre_host}")
 
-    # Nettoyage idempotent : lignes existantes situées dans l'arbre
+    # Nettoyage idempotent : lignes existantes situées dans l'arbre.
+    # Vague 1, P1.4 : LIKE échappé — le préfixe contient des _ (_a_classer,
+    # _depot_iso) qui, non échappés, matchent n'importe quel caractère et
+    # pouvaient effacer les lignes d'arbres frères différant d'un caractère.
     prefx = arbre_host.rstrip("/") + "/"
-    c.execute("DELETE FROM tracks WHERE chemin LIKE ? OR chemin = ?",
-              (prefx + "%", prefx.rstrip("/")))
-    c.execute("DELETE FROM albums WHERE dossier LIKE ? OR dossier = ?",
-              (prefx + "%", prefx.rstrip("/")))
+    like_prefx = db.like_esc(prefx) + "%"
+    c.execute("DELETE FROM tracks WHERE chemin LIKE ? ESCAPE '\\' OR chemin = ?",
+              (like_prefx, prefx.rstrip("/")))
+    c.execute("DELETE FROM albums WHERE dossier LIKE ? ESCAPE '\\' OR dossier = ?",
+              (like_prefx, prefx.rstrip("/")))
 
     INS_ALBUM = ("INSERT INTO albums (artist_id, titre, annee, genre, statut, dossier)"
                  " VALUES (?,?,?,?,?,?)")
@@ -183,7 +189,7 @@ def indexer_arbre(c, arbre_host: str) -> dict:
                 tg.get("compositeur"), tg.get("duree_ms"),
                 tg.get("format") or Path(f).suffix.lstrip("."),
                 tg.get("sample_rate"), tg.get("bit_depth"), tg.get("dsd_rate"),
-                _to_host(f), "quarantaine", None,
+                _to_host(f), "quarantaine", iso_job_id,
             ))
             n_pistes += 1
             duree_tot += (tg.get("duree_ms") or 0) / 1000.0
@@ -202,5 +208,5 @@ def indexer_arbre(c, arbre_host: str) -> dict:
             duree_tot = 0.0
     return {"albums": n_albums, "pistes": sum(
         r[0] for r in c.execute(
-            "SELECT count(*) FROM tracks WHERE chemin LIKE ? OR chemin = ?",
-            (prefx + "%", prefx.rstrip("/"))).fetchall()), "erreurs": erreurs}
+            "SELECT count(*) FROM tracks WHERE chemin LIKE ? ESCAPE '\\' OR chemin = ?",
+            (like_prefx, prefx.rstrip("/"))).fetchall()), "erreurs": erreurs}

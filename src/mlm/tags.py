@@ -253,18 +253,25 @@ def ecrire_mbid(chemin: str, mbid_album: str | None = None,
         if ext == ".flac":
             a.tags[MBID_VORBIS[champ]] = v
         else:
+            # Vague 1, P1.1 : seules les frames TXXX MBID sont supprimées/
+            # réécrites — les autres frames TXXX du fichier (Conductor,
+            # Lyricist, champs maison) sont préservées (l'ancien delall("TXXX")
+            # les effaçait silencieusement : perte irréversible hors sauvegarde).
             from mutagen.id3 import TXXX
+            desc = MBID_TXXX[champ]
+            # delall("TXXX") puis re-ajout des frames non-MBID : les autres
+            # frames TXXX du fichier (Conductor, Lyricist, champs maison) sont
+            # préservées (l'ancien code ne les re-ajoutait pas).
+            txxx_existantes = []
             try:
+                txxx_existantes = list(a.tags.getall("TXXX"))
                 a.tags.delall("TXXX")
             except Exception:
                 pass
-            for c2, v2 in (("mbid_album", mbid_album), ("mbid_piste", mbid_piste)):
-                if not v2:
-                    continue
-                ancienne2 = _lire_mbid(a, c2, ext)
-                if c2 != champ and ancienne2 == v2:
-                    continue  # déjà écrit et inchangé
-                a.tags.add(TXXX(encoding=3, desc=MBID_TXXX[c2], text=v2))
+            for fr in txxx_existantes:
+                if (getattr(fr, "desc", "") or "").lower() != desc.lower():
+                    a.tags.add(fr)
+            a.tags.add(TXXX(encoding=3, desc=desc, text=v))
     a.save()
     return plan
 

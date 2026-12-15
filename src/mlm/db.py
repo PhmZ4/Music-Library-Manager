@@ -30,9 +30,73 @@ def container_path(chemin: str) -> str:
     return chemin
 
 
+def like_esc(pattern: str) -> str:
+    """Échappe les métacaractères de LIKE (%, _, \\\\) — vague 1 P1.4 :
+    les chemins contiennent des _ (_a_classer, _depot_iso, _corbeille) ;
+    non échappé, _ matche n'importe quel caractère (délétions/updates sur les
+    mauvais fichiers). À utiliser avec « ESCAPE '\\\' » dans le SQL."""
+    return pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _has_unique_index_on(c, table: str, col: str) -> bool:
+    for r in c.execute(f"PRAGMA index_list({table})").fetchall():
+        if r[2]:  # unique
+            cols = [x[2] for x in c.execute(f"PRAGMA index_info({r[1]})").fetchall()]
+            if cols == [col]:
+                return True
+    return False
+
+
+_ALBUMS_DEFS = {
+    "id": "id INTEGER PRIMARY KEY AUTOINCREMENT",
+    "artist_id": "artist_id INTEGER REFERENCES artists(id)",
+    "titre": "titre TEXT NOT NULL",
+    "annee": "annee TEXT",
+    "genre": "genre TEXT",
+    "mbid": "mbid TEXT",  # vague 1 P1.7a : PLUS UNIQUE (deux albums peuvent partager une release)
+    "statut": "statut TEXT NOT NULL CHECK (statut IN ('ok','quarantaine','incomplet','manquant'))",
+    "dossier": "dossier TEXT NOT NULL UNIQUE",
+    "chemin_pochette": "chemin_pochette TEXT",
+    "n_pistes": "n_pistes INTEGER NOT NULL DEFAULT 0",
+    "duree_totale": "duree_totale REAL",
+    "enrich_exclu": "enrich_exclu INTEGER NOT NULL DEFAULT 0",
+}
+
+
+def _rebuild_table(c, table: str, defs: dict):
+    """Reconstruit `table` avec les mêmes colonnes (définitions `defs`) :
+    utilisé pour lever des contraintes UNIQUE sans perte de données."""
+    cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]
+    inconnues = [col for col in cols if col not in defs]
+    if inconnues:
+        raise RuntimeError(f"colonnes inattendues dans {table} : {inconnues}")
+    c.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
+    c.execute(f"CREATE TABLE {table} (" + ",\n".join(defs[col] for col in cols) + ")")
+    c.execute(f"INSERT INTO {table} ({', '.join(cols)}) SELECT {', '.join(cols)} FROM {table}_old")
+    c.execute(f"DROP TABLE {table}_old")
+
+
+_ISO_JOBS_DEFS = {
+    "id": "id INTEGER PRIMARY KEY AUTOINCREMENT",
+    "iso_id": "iso_id INTEGER REFERENCES iso_files(id)",  # vague 1 P1.3 : PLUS UNIQUE
+    "statut": "statut TEXT NOT NULL CHECK (statut IN ('attente','en_cours','verif_integrite','validation_humaine','terminee','echec','suspendue'))",
+    "demarree_le": "demarree_le TEXT",
+    "terminee_le": "terminee_le TEXT",
+    "dossier_destination": "dossier_destination TEXT",
+    "pistes_expectees": "pistes_expectees INTEGER",
+    "pistes_ecrites": "pistes_ecrites INTEGER NOT NULL DEFAULT 0",
+    "iso_supprime": "iso_supprime INTEGER NOT NULL DEFAULT 0",
+    "detail": "detail TEXT",
+}
+
+
 def connect() -> sqlite3.Connection:
-    c = sqlite3.connect(db_path())
+    c = sqlite3.connect(db_path(), timeout=30)  # vague 1 P1.2 : attente au lieu d'échec immédiat
     c.row_factory = sqlite3.Row
+    # Robustesse (vague 1, P1.2) : WAL (mode déjà en place côté hôte) +
+    # synchronous NORMAL (sûr avec WAL, I/O plus léger sur le volume USB)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
     # Table de paramètres (phase 4) : création paresseuse idempotente
     c.execute("CREATE TABLE IF NOT EXISTS settings ("
               " cle TEXT PRIMARY KEY, valeur TEXT NOT NULL)")
@@ -58,5 +122,15 @@ def connect() -> sqlite3.Connection:
     if "enrich_exclu" not in cols:
         c.execute("ALTER TABLE albums ADD COLUMN enrich_exclu INTEGER"
                   " NOT NULL DEFAULT 0")
+    # --- Migrations vague 1 (idempotentes) ---
+    # P1.3 : iso_jobs.iso_id perd son UNIQUE — une même ISO doit pouvoir être
+    # re-éxtrayée (échec, doute, nouvelle version de l'image).
+    if _has_unique_index_on(c, "iso_jobs", "iso_id"):
+        _rebuild_table(c, "iso_jobs", _ISO_JOBS_DEFS)
+    # P1.7a : albums.mbid perd son UNIQUE — deux albums peuvent légitimement
+    # référencer la même release (sans ça, la 2e validation lève une
+    # IntegrityError -> 500).
+    if _has_unique_index_on(c, "albums", "mbid"):
+        _rebuild_table(c, "albums", _ALBUMS_DEFS)
     c.commit()
     return c
