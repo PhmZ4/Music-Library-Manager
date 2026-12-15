@@ -52,5 +52,11 @@ def connect() -> sqlite3.Connection:
     c.execute("DROP INDEX IF EXISTS idx_enrich_uniq")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_enrich_uniq"
               " ON enrich_candidates (album_id) WHERE statut='valide'")
+    # Migration : flag « album laissé tel quel » — exclu de la liste
+    # d'enrichissement sans aucune écriture sur les fichiers, réversible.
+    cols = {r[1] for r in c.execute("PRAGMA table_info(albums)")}
+    if "enrich_exclu" not in cols:
+        c.execute("ALTER TABLE albums ADD COLUMN enrich_exclu INTEGER"
+                  " NOT NULL DEFAULT 0")
     c.commit()
     return c

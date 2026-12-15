@@ -827,12 +827,17 @@ def _nom_artistes_dossier(dossier: str) -> str:
 @app.get("/enrichissement")
 def enrich_liste(request: Request, filtres: str = "", msg: str = ""):
     c = db.connect()
-    where = ("(a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)")
+    elig = ("(a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)")
     args = []
-    if filtres == "candidats":
-        where += " AND ec.id IS NOT NULL"
-    elif filtres == "sans":
-        where += " AND ec.id IS NULL"
+    if filtres == "exclus":
+        where = "a.enrich_exclu=1"
+    else:
+        # Les albums « laissés tels quels » ne figurent que dans le filtre Exclus.
+        where = elig + " AND a.enrich_exclu=0"
+        if filtres == "candidats":
+            where += " AND ec.id IS NOT NULL"
+        elif filtres == "sans":
+            where += " AND ec.id IS NULL"
     rows = c.execute(f"""
         SELECT a.*, ar.nom AS artiste, ec.id AS cand_id, ec.mbid AS cand_mbid,
                ec.score AS cand_score, ec.cree_le AS cand_cree
@@ -842,15 +847,14 @@ def enrich_liste(request: Request, filtres: str = "", msg: str = ""):
         WHERE {where}
         ORDER BY (a.statut='quarantaine') DESC, a.statut, ar.nom, a.titre
         LIMIT 500""", args).fetchall()
+    def _compte(extra: str) -> int:
+        return c.execute("SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
+                         " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
+                         f" {elig} AND a.enrich_exclu=0{extra}").fetchone()[0]
     stats = {
-        "sans": c.execute("SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
-                          " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
-                          " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
-                          " AND ec.id IS NULL").fetchone()[0],
-        "candidats": c.execute("SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
-                               " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
-                               " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
-                               " AND ec.id IS NOT NULL").fetchone()[0],
+        "sans": _compte(" AND ec.id IS NULL"),
+        "candidats": _compte(" AND ec.id IS NOT NULL"),
+        "exclus": c.execute("SELECT count(*) FROM albums WHERE enrich_exclu=1").fetchone()[0],
     }
     c.close()
     return templates.TemplateResponse(
@@ -1189,6 +1193,45 @@ def enrich_rejeter(album_id: int):
         status_code=303)
 
 
+@app.post("/enrichissement/{album_id}/exclure")
+def enrich_exclure(album_id: int):
+    """« Laisser cet album tel quel » : flag enrich_exclu=1. Aucune écriture
+    sur les fichiers ni sur les métadonnées — l'album sort de la liste
+    d'enrichissement, réversible via le filtre « Exclus »."""
+    c = db.connect()
+    album = c.execute("SELECT titre FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return RedirectResponse("/enrichissement?msg=" + quote("Album introuvable"),
+                                status_code=303)
+    c.execute("UPDATE albums SET enrich_exclu=1 WHERE id=?", (album_id,))
+    c.commit()
+    c.close()
+    return RedirectResponse(
+        "/enrichissement?msg=" + quote(
+            f"« {album['titre']} » laissé tel quel — exclu de la liste "
+            "(aucune écriture, réversible depuis le filtre « Exclus »)"),
+        status_code=303)
+
+
+@app.post("/enrichissement/{album_id}/inclure")
+def enrich_inclure(album_id: int):
+    """Ré-inclure un album préalablement exclu de la liste d'enrichissement."""
+    c = db.connect()
+    album = c.execute("SELECT titre FROM albums WHERE id=?", (album_id,)).fetchone()
+    if not album:
+        c.close()
+        return RedirectResponse("/enrichissement?msg=" + quote("Album introuvable"),
+                                status_code=303)
+    c.execute("UPDATE albums SET enrich_exclu=0 WHERE id=?", (album_id,))
+    c.commit()
+    c.close()
+    return RedirectResponse(
+        "/enrichissement?msg=" + quote(
+            f"« {album['titre']} » ré-inclu dans la liste d'enrichissement"),
+        status_code=303)
+
+
 @app.get("/api/enrichissement/etats")
 def enrich_etats():
     c = db.connect()
@@ -1197,12 +1240,13 @@ def enrich_etats():
             "SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
             " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
             " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
-            " AND ec.id IS NULL").fetchone()[0],
+            " AND a.enrich_exclu=0 AND ec.id IS NULL").fetchone()[0],
         "avec_candidat": c.execute(
             "SELECT count(*) FROM albums a LEFT JOIN enrich_candidates ec"
             " ON ec.album_id=a.id AND ec.statut='en_attente' WHERE"
             " (a.statut IN ('incomplet','quarantaine') OR a.chemin_pochette IS NULL)"
-            " AND ec.id IS NOT NULL").fetchone()[0],
+            " AND a.enrich_exclu=0 AND ec.id IS NOT NULL").fetchone()[0],
+        "exclus": c.execute("SELECT count(*) FROM albums WHERE enrich_exclu=1").fetchone()[0],
     }
     stats["rescan_besoin"] = iso.rescan_besoin(c)
     c.close()

@@ -90,6 +90,10 @@ journalisée (onglet Journal, source « musicbrainz ») et peut y être annulée
         onsubmit="return confirm('Rejeter tous les candidats de cet album ? (aucune écriture, annulable en relançant la recherche)')">
     <button type="submit" class="bouton danger">Rejeter les candidats</button>
   </form>
+  <form method="post" action="/enrichissement/{{ a.id }}/exclure" class="inline"
+        onsubmit="return confirm('Laisser cet album tel quel ? Il sortira de la liste d\'enrichissement (aucune écriture sur les fichiers, réversible via le filtre « Exclus »).')">
+    <button type="submit" class="bouton discret">Laisser cet album tel quel</button>
+  </form>
 </div>
 <script>
 function majCandidat() {
