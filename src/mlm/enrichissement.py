@@ -225,12 +225,30 @@ def telecharger_pochette(url: str) -> bytes:
 # Sortie de quarantaine (cadrage §9.6)
 # ----------------------------------------------------------------------
 
-def _dossier_destination(genre: str, artiste: str, titre: str) -> str:
-    """Chemin hôte de destination : Music/<Genre>/<Artiste>/<Album>."""
-    genre = (genre or "").strip() or "Divers"
-    artiste = (artiste or "").strip() or "Divers"
-    titre = (titre or "").strip() or "sans titre"
-    return f"{db.music_host_prefix()}/{genre}/{artiste}/{titre}"
+def _composant_dossier(valeur: str, repli: str) -> tuple[str, bool]:
+    """Vague 2 P2.3 : assainit un composant de chemin (genre/artiste/album).
+
+    Un composant ne doit contenir ni séparateur, ni traversée (., ..).
+    Retourne (composant, ok).
+    """
+    v = (valeur or "").strip() or repli
+    if any(ch in v for ch in ("/", "\\", "\x00")) or v in (".", ".."):
+        return v, False
+    return v, True
+
+
+def _dossier_destination(genre: str, artiste: str, titre: str) -> tuple[str, bool]:
+    """Chemin hôte de destination : Music/<Genre>/<Artiste>/<Album>.
+
+    Vague 2 P2.3 : retourne (chemin, ok) — ok=False si un composant est
+    invalide (traversée) : pas de déplacement, décision humaine (D11).
+    """
+    genre, ok1 = _composant_dossier(genre, "Divers")
+    artiste, ok2 = _composant_dossier(artiste, "Divers")
+    titre, ok3 = _composant_dossier(titre, "sans titre")
+    dest = os.path.normpath(f"{db.music_host_prefix()}/{genre}/{artiste}/{titre}")
+    ok = ok1 and ok2 and ok3 and dest.startswith(db.music_host_prefix() + "/")
+    return dest, ok
 
 
 def _remplacer_prefixe(chemins: list[str], ancien: str, nouveau: str) -> list[str]:
@@ -250,7 +268,16 @@ def sortir_quarantaine(c, album_id: int) -> dict:
         return {"erreur": "album introuvable"}
     artist = (c.execute("SELECT nom FROM artists WHERE id=?", (album["artist_id"],))
               .fetchone() if album["artist_id"] else None)
-    dest = _dossier_destination(album["genre"], artist["nom"] if artist else None, album["titre"])
+    dest, dest_ok = _dossier_destination(
+        album["genre"], artist["nom"] if artist else None, album["titre"])
+    if not dest_ok:
+        c.execute(
+            "INSERT INTO issues (type, statut, description, album_id, cree_le)"
+            " VALUES ('anomalie','ouvert',?,?,?)",
+            ("Quarantaine : noms de destination invalides (séparateur/traversée) — "
+             f"album « {album['titre']} » non déplacé, décision humaine requise",
+             album_id, _now()))
+        return {"erreur": "noms de destination invalides — voir litiges"}
     src_host = album["dossier"]
     if dest == src_host:
         return {"ok": True, "infos": ["déjà à sa place, aucun déplacement"]}

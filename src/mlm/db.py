@@ -132,5 +132,12 @@ def connect() -> sqlite3.Connection:
     # IntegrityError -> 500).
     if _has_unique_index_on(c, "albums", "mbid"):
         _rebuild_table(c, "albums", _ALBUMS_DEFS)
+    # Vague 2 P3.3 : index des requêtes lourdes (analyse doublons : jointure
+    # sur hash ; vues litiges ; journal). Idempotent, coût nul au calme.
+    c.execute("CREATE INDEX IF NOT EXISTS idx_tracks_hash ON tracks (hash)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_tracks_statut ON tracks (statut)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_issues_statut_type ON issues (statut, type)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_issues_album ON issues (album_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_tag_writes_quand ON tag_writes (quand)")
     c.commit()
     return c

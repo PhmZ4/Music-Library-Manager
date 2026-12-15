@@ -5,7 +5,9 @@ FROM python:3.12-slim
 # Dépendances système : sacd_extract (compilé, build CMake) + ffmpeg (mesure LRA / décodage DSD) + utilitaires
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake libssl-dev libxml2-dev pkg-config git ca-certificates sqlite3 ffmpeg \
-    && git clone --depth 1 https://github.com/Sound-Linux-More/sacd-extract.git /tmp/sacd \
+    # Vague 2 P2.7 : commit épinglé (image reproductible)
+    && git clone https://github.com/Sound-Linux-More/sacd-extract.git /tmp/sacd \
+    && git -C /tmp/sacd checkout 39c4c12add56470dd27911cb22a8e49c3d4f5ec4 \
     && cmake -S /tmp/sacd -B /tmp/sacd/build \
     && cmake --build /tmp/sacd/build -j"$(nproc)" \
     && install "$(find /tmp/sacd/build -name sacd_extract -type f | head -1)" /usr/local/bin/sacd_extract \
@@ -28,6 +30,6 @@ WORKDIR /app
 EXPOSE 8080
 
 HEALTHCHECK --interval=60s --timeout=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/admin/sante', timeout=5)"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"
 
 CMD ["python", "-m", "mlm"]

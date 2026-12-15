@@ -46,12 +46,13 @@ def _next_url(valeur: str) -> str:
 async def _auth(request: Request, call_next):
     """Protège l'application quand MLM_PASSWORD est défini (accès LAN).
 
-    Ouverts sans session : /login, /static/*, /api/admin/sante (healthcheck).
+    Ouverts sans session : /login, /static/*, /health (healthcheck Docker,
+    sans donnée). Vague 2 P2.6 : /api/admin/sante (compteurs) est protégé.
     """
     if not auth.actif():
         return await call_next(request)
     chemin = request.url.path
-    if chemin == "/login" or chemin.startswith("/static") or chemin == "/api/admin/sante":
+    if chemin == "/login" or chemin.startswith("/static") or chemin == "/health":
         return await call_next(request)
     if auth.token_valide(request.cookies.get(auth.COOKIE)):
         return await call_next(request)
@@ -69,7 +70,18 @@ def login_page(request: Request, next: str = "/"):
 @app.post("/login")
 def login_submit(request: Request, next: str = Form("/"), mot_de_passe: str = Form("")):
     cible = _next_url(next)
-    if auth.verifier_mot_de_pass(mot_de_passe):
+    # Vague 2 P2.5 : verrouillage anti brute-force (par IP, en mémoire).
+    ip = request.client.host if request.client else "?"
+    reste = auth.verrouille(ip)
+    if reste:
+        return templates.TemplateResponse(
+            request, "login.html",
+            _ctx(request, next=cible,
+                 erreur=f"Trop d'essais — réessayez dans {reste // 60 + 1} min."),
+            status_code=429)
+    reussi = auth.verifier_mot_de_pass(mot_de_passe)
+    auth.enregistrer_essai(ip, reussi)
+    if reussi:
         r = RedirectResponse(cible, status_code=302)
         r.set_cookie(auth.COOKIE, auth.creer_token(), max_age=auth.DUREE_SESSION_S,
                      httponly=True, samesite="lax", path="/")
@@ -90,6 +102,11 @@ CHAMPS_PISTE = ["titre", "num_piste", "num_disque", "annee", "genre", "composite
 CHAMPS_ALBUM = ["titre", "artiste", "annee", "genre"]
 
 POUCHETTE_MAX = 1000  # px (cadrage D3)
+POUCHETTE_MAX_OCTETS = 30 * 1024 * 1024  # vague 2 P2.2 : plafond upload (RAM DoS)
+# Vague 2 P2.2 : garde DecompressionBomb Pillow — un PNG de quelques Ko
+# peut se décompresser en gigapixels et épuiser la RAM. 40 Mpx >> toute
+# pochette légitime.
+Image.MAX_IMAGE_PIXELS = 40_000_000
 
 
 def _ctx(request, **extra):
@@ -148,6 +165,12 @@ def sante():
     }
     c.close()
     return JSONResponse(data)
+
+
+@app.get("/health")
+def health():
+    """Healthcheck Docker (vague 2 P2.6) : ouvert, sans donnée, sans BDD."""
+    return JSONResponse({"statut": "ok"})
 
 
 # ----------------------------------------------------------------------
@@ -247,6 +270,11 @@ def pochette(image_id: int):
     chemin = db.container_path(row["chemin"])
     root = db.music_root().rstrip("/")
     if not (chemin == root or chemin.startswith(root + "/")) or not os.path.isfile(chemin):
+        return JSONResponse({"erreur": "fichier inaccessible"}, status_code=404)
+    # Vague 2 P2.4 : un lien symbolique dans la bibliothèque pourrait pointer
+    # dehors — on vérifie que le chemin *résolu* reste dans la racine résolue.
+    real = os.path.realpath(chemin)
+    if not real.startswith(os.path.realpath(root) + os.sep):
         return JSONResponse({"erreur": "fichier inaccessible"}, status_code=404)
     return FileResponse(chemin)
 
@@ -614,11 +642,19 @@ def remplacer_pochette(album_id: int,
         c.close()
         return RedirectResponse(
             f"/albums/{album_id}?msg=" + quote("aucun fichier envoyé"), status_code=303)
-    data = fichier.file.read()
+    # Vague 2 P2.2 : lecture bornée — une lecture sans plafond est une
+    # porte d'entrée RAM (DoS).
+    data = fichier.file.read(POUCHETTE_MAX_OCTETS + 1)
+    if len(data) > POUCHETTE_MAX_OCTETS:
+        c.close()
+        return RedirectResponse(
+            f"/albums/{album_id}?msg=" + quote(
+                f"fichier trop volumineux (max {POUCHETTE_MAX_OCTETS // (1024 * 1024)} Mo)"),
+            status_code=303)
     try:
         im = Image.open(io.BytesIO(data))
         im.load()
-    except (UnidentifiedImageError, OSError):
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         c.close()
         return RedirectResponse(
             f"/albums/{album_id}?msg=" + quote("fichier image non reconnu"), status_code=303)
