@@ -4,15 +4,26 @@
 <h1>Artistes</h1>
 <form method="get" class="filtre"><input type="text" name="q" value="{{ q }}" placeholder="Filtrer par nom…" autofocus></form>
 <ul class="alpha">
-  {% for ini, id in initiales %}<li><a href="#" onclick="document.getElementById('a-{{ ini | replace('#','h') }}').scrollIntoView();return false">{{ ini }}</a></li>{% endfor %}
+  <li><a href="#" onclick="mlmAlpha(null);return false">Tous</a></li>
+  {% for ini, id in initiales %}<li><a href="#" onclick="mlmAlpha('{{ ini }}');return false">{{ ini }}</a></li>{% endfor %}
 </ul>
-<table>
+<table id="table-artistes">
 {% for r in rows %}
-<tr>
+<tr data-init="{{ (r.nom[:1] or '#') | upper }}">
   <td><a href="/artistes/{{ r.id }}">{{ r.nom }}</a>{% if r.n_alias %} <small class="muet">+{{ r.n_alias }} alias</small>{% endif %}</td>
   <td class="num">{{ r.n_albums }}</td>
 </tr>
 {% endfor %}
 </table>
+<script>
+// Vague 1, P0.5 : la navigation A-Z appelait getElementById('a-X') sur des
+// éléments inexistants (TypeError à chaque clic). Filtrage des lignes par
+// initiale, sans dépendance.
+function mlmAlpha(init) {
+  document.querySelectorAll('#table-artistes tr').forEach(function (tr) {
+    tr.style.display = (!init || tr.dataset.init === init) ? '' : 'none';
+  });
+}
+</script>
 <p class="muet">{{ rows | length }} artistes affichés.</p>
 {% endblock %}

@@ -283,13 +283,15 @@ def sortir_quarantaine(c, album_id: int) -> dict:
     # Base : mise à jour des chemins
     c.execute("UPDATE albums SET dossier=? WHERE id=?", (dest, album_id))
     prefx = src_host.rstrip("/") + "/"
-    c.execute("UPDATE tracks SET chemin=? || substr(chemin, ?) WHERE album_id=? AND chemin LIKE ?",
-              (dest + "/", len(prefx), album_id, prefx + "%"))
-    c.execute("UPDATE images SET chemin=? || substr(chemin, ?) WHERE album_id=? AND chemin LIKE ?",
-              (dest + "/", len(prefx), album_id, prefx + "%"))
+    # Vague 1, P1.4 : LIKE échappés (les chemins de quarantaine contiennent _)
+    like_prefx = db.like_esc(prefx) + "%"
+    c.execute("UPDATE tracks SET chemin=? || substr(chemin, ?) WHERE album_id=? AND chemin LIKE ? ESCAPE '\\'",
+              (dest + "/", len(prefx), album_id, like_prefx))
+    c.execute("UPDATE images SET chemin=? || substr(chemin, ?) WHERE album_id=? AND chemin LIKE ? ESCAPE '\\'",
+              (dest + "/", len(prefx), album_id, like_prefx))
     if album["chemin_pochette"]:
-        c.execute("UPDATE albums SET chemin_pochette=? || substr(chemin_pochette, ?) WHERE id=? AND chemin_pochette LIKE ?",
-                  (dest + "/", len(prefx), album_id, prefx + "%"))
+        c.execute("UPDATE albums SET chemin_pochette=? || substr(chemin_pochette, ?) WHERE id=? AND chemin_pochette LIKE ? ESCAPE '\\'",
+                  (dest + "/", len(prefx), album_id, like_prefx))
     # Fermer les litiges de quarantaine ouverts de l'album
     c.execute("UPDATE issues SET statut='resolu', resolu_le=?, action='ignorer' WHERE album_id=? "
               "AND type='quarantaine' AND statut='ouvert'", (_now(), album_id))

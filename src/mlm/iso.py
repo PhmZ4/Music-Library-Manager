@@ -258,8 +258,9 @@ def _executer(job_id: int, chemin_iso_host: str):
             c.commit()
             return
 
-        # Indexation des extraits (statut quarantaine)
-        res = indexation.indexer_arbre(c, dest_host)
+        # Indexation des extraits (statut quarantaine) — iso_job_id remplit
+        # tracks.iso_job_id (vague 1, P1.7c)
+        res = indexation.indexer_arbre(c, dest_host, iso_job_id=job_id)
         _log(f"job {job_id} : indexation : {res['albums']} album(s), {res['pistes']} piste(s)")
 
         # Décision de suppression (D4)
@@ -317,8 +318,8 @@ def valider_doute(job_id: int, action: str) -> dict:
             infos.append("ISO conservé")
         # Fermer le litige associé
         c.execute("UPDATE issues SET statut='resolu', resolu_le=?, action=? WHERE type='doute_iso'"
-                  " AND statut='ouvert' AND description LIKE ?",
-                  (_now(), "ignorer", f"ISO {os.path.basename(iso['chemin'])}:%"))
+                  " AND statut='ouvert' AND description LIKE ? ESCAPE '\\'",
+                  (_now(), "ignorer", db.like_esc(f"ISO {os.path.basename(iso['chemin'])}")))
         c.execute("UPDATE iso_jobs SET statut='terminee', terminee_le=?, detail=coalesce(detail,'')||' — "
                   "validation humaine : '||? WHERE id=?", (_now(), infos[0], job_id))
         c.commit()
