@@ -10,6 +10,7 @@ vérification côte à côte, validation champ par champ — aucune écriture sa
   <a href="/enrichissement" class="{{ 'actif' if filtres=='' }}">Tous ({{ s.sans + s.candidats }})</a>
   <a href="/enrichissement?filtres=sans" class="{{ 'actif' if filtres=='sans' }}">À rechercher ({{ s.sans }})</a>
   <a href="/enrichissement?filtres=candidats" class="{{ 'actif' if filtres=='candidats' }}">Candidats trouvés ({{ s.candidats }})</a>
+  <a href="/enrichissement?filtres=exclus" class="{{ 'actif' if filtres=='exclus' }}">Exclus ({{ s.exclus }})</a>
 </div>
 
 <table>
@@ -28,7 +29,11 @@ vérification côte à côte, validation champ par champ — aucune écriture sa
   <td>{% if a.cand_id %}<span class="badge {{ 'badge-ok' if a.cand_score >= 60 else 'badge-warn' }}">score {{ a.cand_score }}</span>
       {% else %}—{% endif %}</td>
   <td class="actions">
-    {% if a.cand_id %}
+    {% if filtres == 'exclus' %}
+    <form method="post" action="/enrichissement/{{ a.id }}/inclure" class="inline">
+      <button type="submit" class="bouton">Réinclure</button>
+    </form>
+    {% elif a.cand_id %}
     <a class="bouton" href="/enrichissement/album/{{ a.id }}">Comparer</a>
     <form method="post" action="/enrichissement/{{ a.id }}/rechercher" class="inline">
       <button type="submit" class="bouton discret">Re-rechercher</button>
@@ -43,5 +48,5 @@ vérification côte à côte, validation champ par champ — aucune écriture sa
 {% endfor %}
 </tbody>
 </table>
-{% if not rows %}<p class="muet">Aucun album à enrichir — bibliothèque complète. 🎉</p>{% endif %}
+{% if not rows %}<p class="muet">{% if filtres == 'exclus' %}Aucun album exclu.{% else %}Aucun album à enrichir — bibliothèque complète. 🎉{% endif %}</p>{% endif %}
 {% endblock %}
