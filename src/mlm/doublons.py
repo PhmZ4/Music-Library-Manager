@@ -518,7 +518,27 @@ def resoudre(issue_id: int, action: str, cible: str = "a") -> dict:
                         actions_disques.append("image exclue du catalogue")
             # albums sans image / ignorer : rien sur le disque
         elif issue["type"] == "anomalie":
-            if issue["track_id"] is not None:
+            if "AppleDouble" in issue["description"] and action in ("corbeille", "supprimer"):
+                # lot de fichiers macOS ._* dans un dossier — tous vers la corbeille
+                dossier = None
+                if issue["album_id"] is not None:
+                    row = c.execute("SELECT dossier FROM albums WHERE id=?",
+                                    (issue["album_id"],)).fetchone()
+                    dossier = row["dossier"] if row else None
+                else:
+                    m = re.search(r"hors dossier album \((.+)\)$", issue["description"])
+                    dossier = m.group(1) if m else None
+                if dossier:
+                    dossier_c = Path(db.container_path(dossier))
+                    n_deplaces = 0
+                    for f in sorted(dossier_c.glob("._*")):
+                        if f.is_file():
+                            _vers_corbeille(f"{dossier}/{f.name}")
+                            n_deplaces += 1
+                    actions_disques.append(f"{n_deplaces} fichier(s) ._* vers la corbeille")
+                else:
+                    actions_disques.append("dossier introuvable — aucun fichier déplacé")
+            elif issue["track_id"] is not None:
                 t = c.execute("SELECT * FROM tracks WHERE id=?",
                               (issue["track_id"],)).fetchone()
                 if t and action in ("exclure_catalogue", "corbeille", "supprimer"):
