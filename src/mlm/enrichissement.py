@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 
-from . import db
+from . import db, logs
 
 MB_BASE = "https://musicbrainz.org/ws/2"
 CAA_BASE = "https://coverartarchive.org"
@@ -218,7 +218,10 @@ def pochette_caa(mbid: str) -> str | None:
 
 
 def telecharger_pochette(url: str) -> bytes:
-    return _get_bytes(url)
+    data = _get_bytes(url)
+    # Vague 3 P4 : les téléchargements CAA sont logués.
+    logs.get("caa").info("pochette téléchargée : %s (%d octets)", url[:140], len(data))
+    return data
 
 
 # ----------------------------------------------------------------------
@@ -290,6 +293,9 @@ def sortir_quarantaine(c, album_id: int) -> dict:
             (f"Quarantaine : dossier de destination déjà occupé ({dest}) — "
              f"album « {album['titre']} » non déplacé, décision humaine requise",
              album_id, "vérifier le contenu du dossier existant", _now()))
+        logs.get("quarantaine").warning(
+            "sortie de quarantaine : CONFLIT — destination déjà occupée (%s), "
+            "album %d non déplacé, litige créé", dest, album_id)
         return {"conflit": True, "destination": dest}
     try:
         if dest_c.startswith(src_c.rstrip("/") + "/"):
@@ -307,6 +313,8 @@ def sortir_quarantaine(c, album_id: int) -> dict:
             (f"Quarantaine : déplacement impossible vers {dest} ({str(e)[:120]}) — "
              f"album « {album['titre']} » non déplacé", album_id, _now()))
         return {"erreur": f"déplacement impossible : {str(e)[:120]}"}
+    # Vague 3 P4 : tout déplacement disque est logué.
+    logs.get("quarantaine").info("sortie de quarantaine : %s -> %s", src_host, dest)
     # Base : mise à jour des chemins
     c.execute("UPDATE albums SET dossier=? WHERE id=?", (dest, album_id))
     prefx = src_host.rstrip("/") + "/"

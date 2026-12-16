@@ -1,105 +1,125 @@
-# 03 — Infrastructure Docker
+# 03 — Infrastructure Docker — état réel
 
-Un seul conteneur. L'image est sur mesure : Python 3.12, `mutagen`, `sacd_extract`, et le reste de l'application. Les livrables de ce document sont `docker/Dockerfile` et `docker/docker-compose.yml` (commités avec ce document).
+Un seul conteneur. Image sur mesure : Python 3.12, `mutagen`, `sacd_extract`,
+`ffmpeg`. Livrables : `docker/Dockerfile` + `docker/docker-compose.yml`
+(commités) + `requirements.txt` (versions épinglées — vague 2, P2.7).
 
-## 1. Conteneur
+## 1. Serveur (relevé phase 0)
+
+| Aspect | Valeur |
+|---|---|
+| OS | Ubuntu 24.04 LTS, x86_64 (192.168.0.190) |
+| Docker | docker.io 29.1.3 + docker-compose-v2 2.40.3 (installés en production) |
+| Bibliothèque | `/media/philippe/ExtDisk/Music` — disque **USB** `/dev/sdb2` (5,5 To) |
+| Données | `/home/philippe/mlm/data` (`/opt` nécessitant root, chemin d'exemple remplacé) |
+| Sortie internet | HTTPS sortant vers musicbrainz.org vérifié (phase 0) |
+
+## 2. Conteneur
 
 | Aspect | Choix | Justification |
 |---|---|---|
-| Base | `python:3.12-slim` | Surface réduite, pip natif |
-| Binaire externe | `sacd_extract` (compilé dans l'image, outil de référence pour SACD ISO) | F8 |
-| Écoute | `8080:8080` (interface LAN du serveur) + authentification par mot de passe | Pas d'accès public (cadrage §2) : le serveur n'a que son IP privée ; l'app est protégée par `MLM_PASSWORD` (session signée 7 jours, cookie HttpOnly). Tunnel SSH reste possible en parallèle. Changement documenté dans docs/rapports/lan-access.md |
-| User | `appuser` (uid 1000) | Volume réel : `/media/philippe/ExtDisk/Music` en `root:root` mode 777 — accessible en écriture par n'importe quel uid (vérifié phase 0) ; uid 1000 (philippe) retenu |
-| Redémarrage | `restart: unless-stopped` | Disponibilité (cadrage §10) |
-| Temps | UTC | Tous les horodatages de base/journaux en UTC |
+| Base | `python:3.12-slim` | Surface réduite |
+| `sacd_extract` | **compilé dans l'image** (CMake + `libxml2-dev`), commit épinglé `39c4c12` | F8, image reproductible (vague 2) |
+| `ffmpeg` | paquet Ubuntu 6.1.1 dans l'image | Mesure LRA (ebur128) + décodage DSD→PCM |
+| Écoute | `8080:8080` (LAN) + mot de passe | Pas d'accès public ; sans `MLM_PASSWORD` → écoute 127.0.0.1 uniquement (vague 2, P2.1) |
+| User | `appuser` (uid 1000) | Volume musique en 777 — accessible par n'importe quel uid |
+| Confinement | `cap_drop: [ALL]`, `no-new-privileges` | |
+| Redémarrage | `unless-stopped` | |
+| Healthcheck | `GET /health` (60 s, 3 essais) | `/health` ouvert sans session, sans donnée |
 
-## 2. Volumes
+## 3. Volumes
 
-| Montage | Hôte (exemple) | Conteneur | Rôle |
+| Montage | Hôte | Conteneur | Rôle |
 |---|---|---|---|
-| musique | `/media/philippe/ExtDisk/Music` (relevé phase 0, disque USB `/dev/sdb2`) | `/music` | Lecture/écriture de la bibliothèque (RW) |
-| données | `/home/philippe/mlm/data` (réel — `/opt` nécessite root, chemin d'exemple remplacé) | `/data` | Base SQLite, sauvegardes, fichiers de travail (log jobs, cache) |
+| musique | `/media/philippe/ExtDisk/Music` | `/music` | Bibliothèque (RW) |
+| données | `/home/philippe/mlm/data` | `/data` | Base SQLite, sauvegardes, logs |
 
-Règle : **le conteneur ne touche à rien d'autre**. Aucun autre volume, aucun socket.
+Le conteneur ne touche à rien d'autre. Les chemins stockés en base utilisent le
+préfixe hôte ; la traduction hôte↔conteneur est centralisée dans
+`db.container_path()` (`MLM_MUSIC_HOST_PREFIX`).
 
-## 3. Variables d'environnement
+## 4. Variables d'environnement (réelles)
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `MLM_MUSIC_ROOT` | `/music` | Racine de la bibliothèque (chemin conteneur) |
-| `MLM_DATA_DIR` | `/data` | Base SQLite + sauvegardes |
+| `MLM_PASSWORD` | — (dans `.env`) | Mot de passe d'accès — absent = auth désactivée + écoute 127.0.0.1 seulement |
+| `MLM_MUSIC_ROOT` | `/music` | Racine bibliothèque (côté conteneur) |
+| `MLM_MUSIC_HOST_PREFIX` | `/media/philippe/ExtDisk/Music` | Préfixe des chemins stockés en base |
+| `MLM_DATA_DIR` | `/data` | Base + sauvegardes + logs |
 | `MLM_DB_PATH` | `/data/mlm.db` | Chemin de la base |
-| `MLM_USER_AGENT` | `Music-Library-Manager/1.0 (usage non commercial; contact local)` | En-tête obligatoire des requêtes MusicBrainz (cadrage F9.7) |
-| `MLM_SCAN_INTERVAL_MIN` | `30` | Fréquence du scan incrémental (F6) |
-| `MLM_BACKUP_RETENTION_DAYS` | `7` | Rétention des sauvegardes SQLite |
+| `MLM_PORT` | `8080` | Port d'écoute interne |
 
-Tout le reste (conserver_iso, chemins quarantaine/dépôt, etc.) vit dans la table `params` de la base, pas dans l'environnement : modifiable à chaud via l'UI, sauvegardé avec la base.
+`.env` local (`/home/philippe/mlm/.env`, non versionné, chmod 600) : contient
+`MLM_PASSWORD` — le seul secret du système.
 
-## 4. Dockerfile (extrait)
+*Nettoyé (vague 3) : les variables mortes `MLM_USER_AGENT` (le code utilise un
+agent codé en dur), `MLM_SCAN_INTERVAL_MIN` (pas de scan automatique) et
+`MLM_BACKUP_RETENTION_DAYS` (rétention dans `backup.sh`) étaient dans le compose
+sans être lues.*
 
-```dockerfile
-FROM python:3.12-slim
-# dépendances système : sacd_extract (compilé) + ffmpeg (mesure LRA / décodage DSD) + utilitaires
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libssl-dev pkg-config git ca-certificates sqlite3 ffmpeg \
-    && git clone --depth 1 https://github.com/urosz/sacd_extract.git /tmp/sacd \
-    && make -C /tmp/sacd && cp /tmp/sacd/sacd_extract /usr/local/bin/ \
-    && rm -rf /tmp/sacd /var/lib/apt/lists/*
-# application
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
-COPY src/ /app/src/
-RUN useradd -u 1000 -m appuser && mkdir -p /data /music && chown appuser /data /music
-USER appuser
-WORKDIR /app
-EXPOSE 8080
-HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/admin/sante', timeout=5)"
-CMD ["python", "-m", "mlm"]
-```
+## 5. Démarrage et reprise
 
-Points d'attention :
-- `sacd_extract` est compilé **dans** l'image (pas de dépendance hôte) ; le serveur est **x86_64** (relevé phase 0) — le build sera validé au premier `docker compose build` de la phase 1, fallback : binaire précompilé amd64
-- Le `HEALTHCHECK` pointe sur l'endpoint santé (doc 02 §9) : Docker redémarre le conteneur s'il ne répond plus
-- Le conteneur **redémarre les jobs interrompus** au boot (relance des jobs `en_cours`/`suspendue`, doc 01 §iso_jobs) — c'est la garantie de reprise après crash
+- `python -m mlm` → `logs.setup()` → **récupération des jobs interrompus**
+  (vague 1, P1.2 : les jobs `en_cours` d'un processus précédent sont passés en
+  `echec` — sans ça ils bloqueraient les re-lancements pour toujours) →
+  uvicorn
+- Migrations paresseuses (doc 01 §6) au premier accès à la base
+- Dossiers de convention créés au premier besoin : `Music/_depot_iso/`,
+  `Music/_a_classer/`, `Music/_corbeille/`
 
-## 5. Compose
+## 6. Logs (régime unique — vague 3)
 
-Voir `docker/docker-compose.yml`. Résumé :
+- Module `src/mlm/logs.py` : logger `mlm` (+ enfants par domaine : `mlm.iso`,
+  `mlm.doublons`, `mlm.auth`, `mlm.edition`, `mlm.enrich`, `mlm.caa`,
+  `mlm.quarantaine`, `mlm.corbeille`, `mlm.job`, `mlm.main`)
+- Format : `AAAA-MM-JJTHH:MM:SSZ | NIVEAU | module | message` (UTC systématique)
+- Sorties : **stdout** (`docker logs mlm`) + **`/data/mlm.log`** avec rotation
+  (10 Mo × 5). Les anciens `iso.log`/`doublons.log` (texte brut) ne sont plus
+  alimentés
+- Événements logués au minimum : login succès/échec/verrouillage (avec IP),
+  **échecs d'écriture de tags** (fichier + erreur), démarrage/fin/erreur de
+  chaque job (hash, mesure, ISO), **tout déplacement disque** (corbeille, purge,
+  sortie de quarantaine, suppression ISO), téléchargements de pochettes CAA
+- `tag_writes` (D7) reste la source de vérité des écritures — les logs ne la
+  dupliquent pas
 
-- service unique `mlm`, image construite depuis `docker/Dockerfile`
-- `ports: ["8080:8080"]` — interface LAN du serveur uniquement (pas d'accès public : le serveur n'a que son IP privée)
-- `env_file: .env` (local, non versionné) : contient `MLM_PASSWORD` — sans cette variable, l'authentification est désactivée et l'accès se limite à la boucle locale du serveur
-- volumes : `/media/philippe/ExtDisk/Music:/music`, `/home/philippe/mlm/data:/data`
-- `restart: unless-stopped`
-- pas de dépendance d'autres services (SQLite embarqué, pas de base externe)
+## 7. Accès utilisateur
 
-## 6. Accès utilisateur
+- **LAN** : `http://192.168.0.190:8080` + mot de passe (session 7 jours,
+  cookie `mlm_session` HttpOnly ; bouton « Déconnexion »)
+- **Tunnel SSH** (en parallèle) : `ssh -L 8080:127.0.0.1:8080 philippe@192.168.0.190`
+- Changer le mot de passe : éditer `/home/philippe/mlm/.env` puis
+  `docker compose up -d` (dans `/home/philippe/mlm/`)
+- Sessions signées (HMAC dérivé du mot de passe par PBKDF2, **calcul mis en
+  cache** — vague 2, P3.2) : pas de session stockée, changer le mot de passe
+  invalide toutes les sessions
 
-Mode principal : réseau privé (LAN), depuis n'importe quel poste du réseau :
+## 8. Sauvegarde et exploitation
 
-```
-http://192.168.0.190:8080
-```
+- **Sauvegarde mensuelle** (décision du commanditaire) : cron
+  `0 4 1 * * /home/philippe/mlm/bin/backup.sh` — `sqlite3 .backup` (sûr sur
+  base WAL), vérification `integrity_check` + comptage des pistes, rétention 12
+  (≈ 12 mois), log `/home/philippe/mlm/backups/backup.log`
+- **Restauration** : `cp` de la sauvegarde sur `mlm.db`, `docker compose restart`
+  (procédure pas à pas dans `scripts/backup.sh` et le rapport d'exploitation)
+- **Mises à jour** : `docker compose build` + `docker compose up -d` — les
+  migrations s'appliquent au premier accès ; **recréer le conteneur** (pas
+  `restart`) pour qu'il prenne l'image neuve
+- **Sortie internet** : HTTPS sortant vérifié (musicbrainz.org)
+- **Disque USB** : la bibliothèque est sur un périphérique USB — en cas de
+  débranchement, les jobs échouent proprement (erreur journalisée), l'application
+  reste serviable sur le catalogue ; rescan au remontage
 
-- Mot de passe demandé à l'ouverture (session 7 jours, cookie `mlm_session` HttpOnly ; bouton « Déconnexion » dans le menu)
-- L'application n'est joignable que via l'IP privée du serveur — aucune exposition publique (pas de routage, pas de DNS, pas de port vers l'extérieur)
-- Le mot de passe vit dans `/home/philippe/mlm/.env` (non versionné) : `MLM_PASSWORD=...` ; pour le changer : éditer le fichier puis `docker compose up -d`
-- Les tokens de session sont signés (HMAC dérivé du mot de passe par PBKDF2) : pas de session stockée, un changement de mot de passe invalide automatiquement toutes les sessions
-- `/api/admin/sante` reste ouvert sans session (utilisé par le healthcheck Docker) : il ne renvoie que des compteurs, aucune donnée de catalogue
+## 9. Incidents opérationnels connus (journal de bord)
 
-Mode alternatif : tunnel SSH (identique, passe par le mot de passe de l'app si `MLM_PASSWORD` est défini) :
-
-```bash
-ssh -L 8080:127.0.0.1:8080 philippe@192.168.0.190
-# puis ouvrir http://127.0.0.1:8080
-```
-
-## 7. Sauvegarde et exploitation
-
-- **Sauvegarde SQLite** : job applicatif quotidien (au premier boot de la journée) : `sqlite3 .backup` vers `/data/backups/mlm-AAAA-MM-JJ.db`, purge au-delà de `MLM_BACKUP_RETENTION_DAYS`. Le conteneur étant l'unique écrivain de la base, le backup online est sûr (WAL)
-- **Sauvegarde de l'arborescence de travail** : `/data` (base + journaux + backups) est petit (< 100 Mo estimé) — la doc utilisateur (phase 6) indiquera de l'inclure dans la sauvegarde du serveur ; les fichiers audio ne sont pas sauvegardés par l'application (responsabilité de l'hôte)
-- **Mises à jour** : rebuild de l'image (`docker compose build` + `up -d`) ; les migrations de base s'appliquent au boot (doc 01 §6)
-- **Logs** : journalisation structurée (JSON) sur stdout → journal de Docker ; les logs de jobs (sacd_extract) sont aussi persistés dans `/data/jobs/<id>.log`
-- **Sortie internet** : vérifiée phase 0 (HTTPS sortant vers musicbrainz.org opérationnel depuis le serveur)
-- **Prérequis relevé phase 0** : **Docker n'est pas installé** sur le serveur — installation à faire avant la phase 1 : `sudo apt install docker.io` (candidat 29.1.3) + ajout de `philippe` au groupe `docker`
-- **Volume USB** : le disque est un périphérique USB (fuseblk) ; si le disque est débranché, la file de jobs se met en pause (détection du volume absent) et le conteneur reste en attente plutôt qu'en échec répété
+- **overlayfs / noyau (déc. 2026)** : le fichier `doubillons.py` de l'image
+  devenait intermittemment illisible depuis le conteneur (ENOENT, l'app
+  fonctionnant par cache mémoire) ; source et couche d'image saines (vérifié par
+  `docker save` + hash). Résolu par `sudo systemctl restart docker` (remontage).
+  Si récidive : même commande, et vérifier `dmesg` + `smartctl`
+- **Disk system** (sda) : SMART sain (0 secteur réalloué, relevé déc. 2026)
+- **Disque USB** (sdb) : `dmesg` signale au boot « Preferred minimum I/O size
+  512 bytes not a multiple of physical block size (4096 bytes) » — comportement
+  connu des disques USB, sans impact observé sur les données
+- **Garde-fou de session** : les suppressions définitives et les secrets sont
+  gérés par l'humain (commandes fournies au fur et à mesure)
