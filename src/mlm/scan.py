@@ -202,18 +202,28 @@ def _executer(job_id: int, force: bool) -> dict:
                 first_tg = tg
             if row is not None:
                 stats["relues"] += 1
-                # Mise à jour sur place (même id) ; contenu changé -> état
-                # calculé réinitialisé (hash, lra, lufs).
+                # Mise à jour sur place (même id). L'état calculé (hash, lra,
+                # lufs) n'est réinitialisé que si le fichier a effectivement
+                # changé (mtime ou taille différents, ou inconnus en base) :
+                # un scan complet relit les tags de toutes les pistes, sans
+                # pour cela détruire les hashes des fichiers intacts (T6).
+                meme_fichier = (
+                    row["mtime"] is not None and row["taille"] is not None
+                    and row["mtime"] == mtime and row["taille"] == taille)
                 c.execute(
                     "UPDATE tracks SET titre=?, num_piste=?, num_disque=?, annee=?,"
-                    " genre=?, compositeur=?, duree_ms=?, format=?, sample_rate=?,"
-                    " bit_depth=?, dsd_rate=?, mtime=?, taille=?, hash=NULL, lra=NULL,"
-                    " lufs=NULL, mbid=?, statut=? WHERE id=?",
+                    " genre=?, compositeur=?, duree_ms=?, format=?, sample_rate=?"
+                    " bit_depth=?, dsd_rate=?, mtime=?, taille=?, hash=?, lra=?,"
+                    " lufs=?, mbid=?, statut=? WHERE id=?",
                     (tg.get("titre"), tg.get("num_piste"), tg.get("num_disque"),
                      tg.get("annee"), tg.get("genre"), tg.get("compositeur"),
                      tg.get("duree_ms"), tg.get("format") or f.suffix.lstrip("."),
                      tg.get("sample_rate"), tg.get("bit_depth"), tg.get("dsd_rate"),
-                     mtime, taille, tg.get("mbid"), _statut_piste(in_quar, tg),
+                     mtime, taille,
+                     row["hash"] if meme_fichier else None,
+                     row["lra"] if meme_fichier else None,
+                     row["lufs"] if meme_fichier else None,
+                     tg.get("mbid"), _statut_piste(in_quar, tg),
                      row["id"]))
             else:
                 c.execute(
