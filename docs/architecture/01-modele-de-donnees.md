@@ -124,6 +124,8 @@ d'artistes — hors périmètre actuel).
 | lra | REAL | NULL | Dynamic Range (LRA, R128 EBU, dB) — job de mesure (ffmpeg ebur128, DSD→PCM) |
 | lufs | REAL | NULL | Loudness intégrée (LUFS) — même job |
 | chemin | TEXT | NOT NULL UNIQUE | chemin absolu hôte |
+| mtime | REAL | NULL | mtime du fichier (epoch) — détection de modification du scan rapide (migration indexation A/B) |
+| taille | INTEGER | NULL | taille du fichier (octets) — idem |
 | hash | TEXT | NULL | SHA-256 tronqué (64 hex) — job, pas le scan |
 | mbid | TEXT | NULL | Track ID (D1) |
 | statut | TEXT | NOT NULL, CHECK IN ('ok','quarantaine','incomplet','manquant') | |
@@ -223,7 +225,7 @@ définitive et exige une confirmation explicite.
 ### settings
 | Colonne | Type | Note |
 |---|---|---|
-| cle | TEXT PK | `keep_iso` (D4), `rescan_demande`, `rescan_ack` (D10) |
+| cle | TEXT PK | `keep_iso` (D4), `rescan_demande`, `rescan_ack` (D10), `scan_last_rapide`, `scan_last_complet` (indexation A/B) |
 | valeur | TEXT | |
 
 Création paresseuse idempotente dans `db.connect()`.

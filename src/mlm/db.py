@@ -30,6 +30,12 @@ def container_path(chemin: str) -> str:
     return chemin
 
 
+def setting(c, cle: str, defaut: str | None = None) -> str | None:
+    """Lecture d'un paramètre (table settings)."""
+    row = c.execute("SELECT valeur FROM settings WHERE cle=?", (cle,)).fetchone()
+    return row["valeur"] if row else defaut
+
+
 def like_esc(pattern: str) -> str:
     """Échappe les métacaractères de LIKE (%, _, \\\\) — vague 1 P1.4 :
     les chemins contiennent des _ (_a_classer, _depot_iso, _corbeille) ;
@@ -110,6 +116,15 @@ def connect() -> sqlite3.Connection:
               " detail TEXT,"
               " cree_le TEXT NOT NULL,"
               " fini_le TEXT)")
+    # Migration indexation (A/B) : mtime + taille par piste — base du scan
+    # rapide (seuls les fichiers nouveaux ou modifiés sont re-lus). Première
+    # exécution après upgrade : mtime NULL => tous les fichiers sont re-lus
+    # (équivalent d'un scan complet, ensuite l'incrémental est opérationnel).
+    tcols = {r[1] for r in c.execute("PRAGMA table_info(tracks)")}
+    if "mtime" not in tcols:
+        c.execute("ALTER TABLE tracks ADD COLUMN mtime REAL")
+    if "taille" not in tcols:
+        c.execute("ALTER TABLE tracks ADD COLUMN taille INTEGER")
     # Migration phase 5 : l'index unique n'empêche que qu'un candidat 'valide'
     # par album — plusieurs candidats 'en_attente' sont permis (F9 : matching
     # ambigu, l'humain choisit).
