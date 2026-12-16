@@ -195,6 +195,7 @@ def _executer(job_id: int, force: bool) -> dict:
                 if row is not None:
                     c.execute("UPDATE tracks SET mtime=?, taille=? WHERE id=?",
                               (mtime, taille, row["id"]))
+                    c.commit()  # vague 5 : libérer le verrou avant la lecture suivante
                 continue
             n_relus_album += 1
             if first_tg is None:
@@ -227,13 +228,17 @@ def _executer(job_id: int, force: bool) -> dict:
                      tg.get("bit_depth"), tg.get("dsd_rate"), host, mtime, taille,
                      tg.get("mbid"), _statut_piste(in_quar, tg)))
                 stats["nouvelles"] += 1
+            c.commit()  # vague 5 : verrou libéré avant le read_tags() suivant
 
         # ---------- Métadonnées album ----------
         if first_tg is not None:
-            a_artist = tg.get("albumartist") or tg.get("artiste")
-            a_titre = tg.get("album") or old_album["titre"] or dir_c.name
-            a_annee = tg.get("annee") or old_album["annee"]
-            a_genre = tg.get("genre") or old_album["genre"]
+            # Vague 5 : first_tg (premier fichier lu) au lieu de tg (dernier) —
+            # déterministe ; « tg » pouvait être arbitraire si la dernière
+            # lecture d'un album échouait.
+            a_artist = first_tg.get("albumartist") or first_tg.get("artiste")
+            a_titre = first_tg.get("album") or old_album["titre"] or dir_c.name
+            a_annee = first_tg.get("annee") or old_album["annee"]
+            a_genre = first_tg.get("genre") or old_album["genre"]
             artist_id = old_album["artist_id"]
             if a_artist:
                 row = c.execute("SELECT id FROM artists WHERE nom=?", (a_artist,)).fetchone()

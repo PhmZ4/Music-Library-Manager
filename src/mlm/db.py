@@ -1,6 +1,15 @@
 """Accès à la base SQLite (lecture seule pour la phase 1)."""
 import os
 import sqlite3
+import threading
+
+# Vague 5 : les migrations ne tournent qu'une fois par process.
+# Avant : chaque connect() exécutait ~10 DDL (qui prennent le verrou d'écriture)
+# — pendant un job long (hash, scan) chaque page / update de progression
+# attendait ce verrou 30 s et levait « database is locked » (500 en page Litiges,
+# mort du job de hash sur sa propre progression).
+_MIG_LOCK = threading.Lock()
+_MIG_FAIT = {"fait": False}
 
 
 def db_path() -> str:
@@ -96,13 +105,8 @@ _ISO_JOBS_DEFS = {
 }
 
 
-def connect() -> sqlite3.Connection:
-    c = sqlite3.connect(db_path(), timeout=30)  # vague 1 P1.2 : attente au lieu d'échec immédiat
-    c.row_factory = sqlite3.Row
-    # Robustesse (vague 1, P1.2) : WAL (mode déjà en place côté hôte) +
-    # synchronous NORMAL (sûr avec WAL, I/O plus léger sur le volume USB)
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA synchronous=NORMAL")
+def _migrations(c):
+    """Schéma/migrations (idempotentes) — appelées une fois par process."""
     # Table de paramètres (phase 4) : création paresseuse idempotente
     c.execute("CREATE TABLE IF NOT EXISTS settings ("
               " cle TEXT PRIMARY KEY, valeur TEXT NOT NULL)")
@@ -155,4 +159,19 @@ def connect() -> sqlite3.Connection:
     c.execute("CREATE INDEX IF NOT EXISTS idx_issues_album ON issues (album_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_tag_writes_quand ON tag_writes (quand)")
     c.commit()
+
+
+def connect() -> sqlite3.Connection:
+    c = sqlite3.connect(db_path(), timeout=30)  # vague 1 P1.2 : attente au lieu d'échec immédiat
+    c.row_factory = sqlite3.Row
+    # Robustesse (vague 1, P1.2) : WAL (mode déjà en place côté hôte) +
+    # synchronous NORMAL (sûr avec WAL, I/O plus léger sur le volume USB)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    # Vague 5 : plus de DDL par connexion (verrou d'écriture) — voir en-tête.
+    if not _MIG_FAIT["fait"]:
+        with _MIG_LOCK:
+            if not _MIG_FAIT["fait"]:
+                _migrations(c)
+                _MIG_FAIT["fait"] = True
     return c
