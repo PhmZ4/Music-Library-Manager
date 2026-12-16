@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Indexation — MLM{% endblock %}
+{% block content %}
+{% if jobs_actifs %}<meta http-equiv="refresh" content="5">{% endif %}
+<h1>Indexation</h1>
+
+{% if msg %}<div class="encart ok">{{ msg }}</div>{% endif %}
+
+<div class="cartes">
+  <div class="carte"><span class="grand">{{ stats.pistes | intcomma }}</span><span class="muet">pistes</span></div>
+  <div class="carte"><span class="grand">{{ stats.albums | intcomma }}</span><span class="muet">albums</span></div>
+  <div class="carte"><span class="chemin">{{ racine }}</span><span class="muet">bibliothèque</span></div>
+</div>
+
+{% if jobs_actifs %}
+<div class="encart ok">
+  {% for j in jobs_actifs %}Job {{ j.type }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
+</div>
+{% endif %}
+
+<div class="actions">
+  <form method="post" action="/indexation/scan">
+    <input type="hidden" name="mode" value="rapide">
+    <button type="submit" {% if jobs_actifs %}disabled{% endif %}>Scan rapide (incrémental)</button>
+    <span class="muet"> re-lit uniquement les fichiers nouveaux ou modifiés — quelques dizaines de secondes</span>
+  </form><br><br>
+  <form method="post" action="/indexation/scan">
+    <input type="hidden" name="mode" value="complet">
+    <button type="submit" {% if jobs_actifs %}disabled{% endif %}>Scan complet</button>
+    <span class="muet"> re-lit les tags de tous les fichiers — à réserver aux grosses opérations faites en dehors de l'application</span>
+  </form>
+</div>
+
+<p class="muet">
+  Dernier scan rapide : <strong>{{ derniere_rapide or "jamais" }}</strong> ·
+  Dernier scan complet : <strong>{{ derniere_complet or "jamais" }}</strong>
+</p>
+
+<h2>Historique des scans</h2>
+{% set scans = jobs | selectattr('type', 'equalto', 'scan') | list %}
+{% if scans %}
+<table>
+  <tr><th>Statut</th><th>Progression</th><th>Détail</th><th>Démarré</th><th>Terminé</th></tr>
+  {% for j in scans %}
+  <tr>
+    <td>{{ j.statut }}</td>
+    <td>{{ j.fait }}/{{ j.total }}</td>
+    <td class="chemin">{{ j.detail }}</td>
+    <td>{{ j.cree_le }}</td>
+    <td>{{ j.fini_le or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muet">Aucun scan lancé pour l'instant.</p>
+{% endif %}
+{% endblock %}

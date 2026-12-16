@@ -118,7 +118,30 @@ Le rapport d'analyse est **mémoïsé 5 minutes** (vague 2, P3.1) : la visite de
 vue ne recalcule pas à chaque coup le self-join sur 28 000 pistes ; toute
 mutation invalide le cache. La corbeille est mémoïsée de même (vague 2, P3.5).
 
-## 8. Écrans
+## 8. Indexation (F1) — scan complet (A) et scan rapide (B)
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/indexation` | Page Maintenance : compteurs, boutons des deux scans, jobs en cours (auto-actualisation 5 s), historique |
+| POST | `/indexation/scan` | `mode=rapide` ou `mode=complet` — crée un job en arrière-plan, refus si un scan est déjà actif |
+
+Comportement (module `src/mlm/scan.py`) :
+- **Scan rapide** : seul les fichiers nouveaux ou modifiés (mtime + taille,
+  colonnes `tracks.mtime`/`taille`) sont re-lus ; les autres conservent leur
+  ligne et leur état calculé (hash, lra, lufs).
+- **Scan complet** : re-lit les tags de tous les fichiers (re-synchronisation
+  totale). Les valeurs calculées ne sont réinitialisées que si mtime ou taille
+  change.
+- Piste modifiée : mise à jour **sur place** (même id) — les litiges et le
+  journal qui la référencent restent valides. Échec de lecture : la ligne
+  précédente est conservée (jamais de perte de données catalogue).
+- `Music/_corbeille` n'est pas indexé ; les fichiers disparus du disque sont
+  retirés du catalogue (albums vides supprimés, candidats et images inclus).
+- `iso_files` mis à jour (nouveaux ISO `detecte`, disparus `manquante`).
+- Un seul scan à la fois ; job repris en `echec` au redémarrage (vague 1,
+  P1.2). Horodatages dans `settings` (`scan_last_rapide`/`scan_last_complet`).
+
+## 9. Écrans
 
 | Écran | Contenu |
 |---|---|

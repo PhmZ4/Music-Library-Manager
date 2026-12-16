@@ -15,12 +15,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, db, doublons, enrichissement, formatage, iso, logs, tags
+from . import auth, config, db, doublons, enrichissement, formatage, iso, logs, scan, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
 
-app = FastAPI(title="Music-Library-Manager", version="0.7.0")
+app = FastAPI(title="Music-Library-Manager", version="0.8.0")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
@@ -114,7 +114,7 @@ Image.MAX_IMAGE_PIXELS = 40_000_000
 
 
 def _ctx(request, **extra):
-    return {"version": "0.7", **extra}
+    return {"version": "0.8", **extra}
 
 
 def _q(pattern: str) -> str:
@@ -458,6 +458,49 @@ def api_doublons_etats():
 # ----------------------------------------------------------------------
 # Phase 3 — édition des métadonnées
 # ----------------------------------------------------------------------
+
+# ----------------------------------------------------------------------
+# Indexation (F1) — A : scan complet, B : scan rapide incrémental
+# ----------------------------------------------------------------------
+
+@app.get("/indexation")
+def page_indexation(request: Request, msg: str = ""):
+    c = db.connect()
+    stats = {
+        "pistes": c.execute("SELECT count(*) FROM tracks").fetchone()[0],
+        "albums": c.execute("SELECT count(*) FROM albums").fetchone()[0],
+    }
+    derniere_rapide = db.setting(c, "scan_last_rapide")
+    derniere_complet = db.setting(c, "scan_last_complet")
+    jobs_actifs = [dict(r) for r in c.execute(
+        "SELECT id, type, statut, total, fait, detail FROM jobs"
+        " WHERE statut='en_cours'").fetchall()]
+    c.close()
+    return templates.TemplateResponse(request, "indexation.html", _ctx(request,
+        stats=stats,
+        racine=db.music_host_prefix(),
+        msg=msg,
+        jobs_actifs=jobs_actifs,
+        jobs=doublons.dernieres_jobs(10),
+        derniere_rapide=derniere_rapide,
+        derniere_complet=derniere_complet,
+    ))
+
+
+@app.post("/indexation/scan")
+def indexation_scan(request: Request, mode: str = Form("rapide")):
+    try:
+        r = scan.demarrer_scan(mode)
+    except ValueError as e:
+        return RedirectResponse(f"/indexation?msg={quote(str(e))}", status_code=303)
+    if "erreur" in r:
+        return RedirectResponse(f"/indexation?msg={quote(r['erreur'])}", status_code=303)
+    label = "complet" if mode == "complet" else "rapide"
+    logs.get("scan").info("scan %s lancé par l'utilisateur", label)
+    return RedirectResponse(
+        f"/indexation?msg={quote(f'Scan {label} lancé en arrière-plan — actualisation automatique de la page.')}",
+        status_code=303)
+
 
 @app.get("/albums/{album_id}/editer")
 def page_edition_album(request: Request, album_id: int, msg: str = ""):
