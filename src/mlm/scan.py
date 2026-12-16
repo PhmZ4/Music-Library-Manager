@@ -212,7 +212,7 @@ def _executer(job_id: int, force: bool) -> dict:
                     and row["mtime"] == mtime and row["taille"] == taille)
                 c.execute(
                     "UPDATE tracks SET titre=?, num_piste=?, num_disque=?, annee=?,"
-                    " genre=?, compositeur=?, duree_ms=?, format=?, sample_rate=?"
+                    " genre=?, compositeur=?, duree_ms=?, format=?, sample_rate=?,"
                     " bit_depth=?, dsd_rate=?, mtime=?, taille=?, hash=?, lra=?,"
                     " lufs=?, mbid=?, statut=? WHERE id=?",
                     (tg.get("titre"), tg.get("num_piste"), tg.get("num_disque"),
