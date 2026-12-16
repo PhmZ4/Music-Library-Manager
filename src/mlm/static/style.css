@@ -61,6 +61,7 @@ ul.alpha a { display:inline-block; width:24px; text-align:center; background:var
 .badge.job_suspendue { background:#241d24; color:#b08ae0; }
 .banner { background:#1d2430; border:1px solid #33507a; color:#cfe0f5; padding:10px 14px; border-radius:8px; margin:12px 0; }
 .chemin { font-family:monospace; font-size:12px; }
+.carte .chemin { display:block; overflow-wrap:anywhere; margin-bottom:4px; }
 .detail { font-size:12px; color:var(--muet); max-width:340px; }
 table.iso-jobs td { vertical-align:top; }
 .inline { display:inline; }
