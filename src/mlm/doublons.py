@@ -141,8 +141,13 @@ def _job_hash(job_id: int):
 
 
 def _job_hash_exec(job_id: int):
-    # Vague 2 P3.4 : une seule connexion + commits par lots + progression
-    # throttlée (avant : 1 connexion + 1 commit par piste = ~28 000 fsyncs).
+    # Vague 2 P3.4 : une seule connexion (avant : 1 connexion par piste).
+    # Vague 5 : commit par piste — le verrou d'écriture est détenu quelques
+    # millisecondes seulement (l'ancien lot de 250 pistes le tenait des minutes
+    # pendant le hash des fichiers). La progression est faite sur la MÊME
+    # connexion (avant : _job_progress ouvrait une 2e connexion dont les DDL
+    # attendaient le verrou détenu par le job lui-même -> « database is locked
+    # » et mort du job).
     fait = 0
     c = db.connect()
     try:
@@ -158,11 +163,11 @@ def _job_hash_exec(job_id: int):
                 c.execute("UPDATE tracks SET hash=? WHERE id=?", (digest, r["id"]))
             except OSError as e:
                 _log(f"hash piste {r['id']} : {e}")
-            if fait % 250 == 0:
-                c.commit()  # commit groupé : progression récupérable si crash
+            c.commit()  # verrou libéré en millisecondes
             if fait % 25 == 0 or fait == total:
-                _job_progress(job_id, fait, r["chemin"])
-        c.commit()
+                c.execute("UPDATE jobs SET fait=?, detail=? WHERE id=?",
+                          (fait, r["chemin"], job_id))
+                c.commit()
     finally:
         c.close()
     invalider_rapport()
