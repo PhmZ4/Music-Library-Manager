@@ -10,7 +10,9 @@
 #
 # Mot de passe : variable MLM_PASSWORD lue depuis un .env local (non versionné,
 # créé dans le même répertoire que ce compose — cf. docs/rapports/lan-access.md).
-# Sans MLM_PASSWORD, l'authentification est désactivée (boucle locale uniquement).
+# Sans MLM_PASSWORD, l'authentification est désactivée ET l'application
+# n'écoute que sur 127.0.0.1 (vague 2 P2.1) : le mapping de ports ci-dessous
+# devient alors inopérant depuis le LAN.
 services:
   mlm:
     build:

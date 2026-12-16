@@ -140,6 +140,12 @@ CREATE INDEX IF NOT EXISTS idx_tracks_format ON tracks (format);
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums (artist_id);
 CREATE INDEX IF NOT EXISTS idx_albums_dossier ON albums (dossier);
 CREATE INDEX IF NOT EXISTS idx_images_chemin ON images (chemin);
+-- Vague 2 P3.3 : index des requêtes lourdes (doublons, litiges, journal)
+CREATE INDEX IF NOT EXISTS idx_tracks_hash ON tracks (hash);
+CREATE INDEX IF NOT EXISTS idx_tracks_statut ON tracks (statut);
+CREATE INDEX IF NOT EXISTS idx_issues_statut_type ON issues (statut, type);
+CREATE INDEX IF NOT EXISTS idx_issues_album ON issues (album_id);
+CREATE INDEX IF NOT EXISTS idx_tag_writes_quand ON tag_writes (quand);
 """
 
 
@@ -215,6 +221,25 @@ def read_tags(path: Path):
             duree_ms=int(a.info.length * 1000),
         )
     return out
+
+
+def _contient_signature(chemin: str, sigs: tuple, taille_bloc: int = 1 << 20) -> bool:
+    """Vrai si une des signatures est présente dans le fichier (vague 2 P3.6).
+
+    Lecture par blocs (1 Mo) avec chevauchement aux frontières — mémoire
+    constante même sur un fichier multi-Go.
+    """
+    chevauchement = max(len(s) for s in sigs) - 1
+    prev = b""
+    with open(chemin, "rb") as f:
+        while True:
+            bloc = f.read(taille_bloc)
+            if not bloc:
+                return False
+            buf = prev + bloc
+            if any(sig in buf for sig in sigs):
+                return True
+            prev = buf[-chevauchement:] if chevauchement else b""
 
 
 def main():
@@ -414,11 +439,12 @@ def main():
     n_corrompus = 0
     for track_id, album_id, chemin in c.execute(
             "SELECT id, album_id, chemin FROM tracks WHERE format='flac' AND duree_ms IS NULL").fetchall():
+        # Vague 2 P3.6 : scan par blocs de 1 Mo (avant : fichier entier en
+        # RAM — un fichier corrompu de 2 Go = 2 Go de RAM).
         try:
-            data = Path(chemin).read_bytes()
-        except Exception:
-            continue
-        if any(sig in data for sig in SIGS):
+            if _contient_signature(chemin, SIGS):
+                continue
+        except OSError:
             continue
         c.execute(INS_ISSUE, (
             "anomalie",

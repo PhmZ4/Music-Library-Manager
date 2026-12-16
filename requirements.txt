@@ -1,9 +1,10 @@
 # Music-Library-Manager — dépendances Python
-# Version figée à la phase 0 après vérification de compatibilité.
-fastapi>=0.111
-uvicorn[standard]>=0.30
-mutagen>=1.47
-httpx>=0.27
-jinja2>=3.1
-python-multipart>=0.0.9
-Pillow>=10.0
+# Vague 2 (P2.7) : versions épinglées = celles de l'image de production
+# validée (pip freeze, 2026-12-15) — image reproductible.
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+mutagen==1.48.1
+httpx==0.29.0
+jinja2==3.1.6
+python-multipart==0.0.34
+Pillow==13.0.0

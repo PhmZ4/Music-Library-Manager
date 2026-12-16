@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -140,24 +141,31 @@ def _job_hash(job_id: int):
 
 
 def _job_hash_exec(job_id: int):
-    c = db.connect()
-    rows = c.execute(
-        "SELECT id, chemin FROM tracks WHERE hash IS NULL AND statut != 'manquant'"
-    ).fetchall()
-    c.close()
+    # Vague 2 P3.4 : une seule connexion + commits par lots + progression
+    # throttlée (avant : 1 connexion + 1 commit par piste = ~28 000 fsyncs).
     fait = 0
-    for r in rows:
-        fait += 1
-        chemin_c = db.container_path(r["chemin"])
-        try:
-            digest = _sha256_fichier(chemin_c)
-            c = db.connect()
-            c.execute("UPDATE tracks SET hash=? WHERE id=?", (digest, r["id"]))
-            c.commit()
-            c.close()
-        except OSError as e:
-            _log(f"hash piste {r['id']} : {e}")
-        _job_progress(job_id, fait, r["chemin"])
+    c = db.connect()
+    try:
+        rows = c.execute(
+            "SELECT id, chemin FROM tracks WHERE hash IS NULL AND statut != 'manquant'"
+        ).fetchall()
+        total = len(rows)
+        for r in rows:
+            fait += 1
+            chemin_c = db.container_path(r["chemin"])
+            try:
+                digest = _sha256_fichier(chemin_c)
+                c.execute("UPDATE tracks SET hash=? WHERE id=?", (digest, r["id"]))
+            except OSError as e:
+                _log(f"hash piste {r['id']} : {e}")
+            if fait % 250 == 0:
+                c.commit()  # commit groupé : progression récupérable si crash
+            if fait % 25 == 0 or fait == total:
+                _job_progress(job_id, fait, r["chemin"])
+        c.commit()
+    finally:
+        c.close()
+    invalider_rapport()
     _job_fin(job_id, "terminee", f"{fait} piste(s) hashée(s)")
     _log(f"job hash {job_id} terminé : {fait} pistes")
 
@@ -290,8 +298,31 @@ def _ins_issue(c, type: str, description: str, album_id, track_id,
          proposition, _now()))
 
 
+# ----------------------------------------------------------------------
+# Rapport mémoïsé (vague 2 P3.1)
+# ----------------------------------------------------------------------
+TTL_RAPPORT_S = 300
+_rapport_cache = {"ts": 0.0, "valeur": None}
+
+
+def invalider_rapport():
+    """Invalide le rapport en cache — à appeler après toute mutation
+    (résolution, purge, job de hash, indexation)."""
+    _rapport_cache["ts"] = 0.0
+    _rapport_cache["valeur"] = None
+
+
 def analyser(c) -> dict:
-    """Calcule le rapport et crée les issues manquantes (idempotent)."""
+    """Calcule le rapport et crée les issues manquantes (idempotent).
+
+    Vague 2 P3.1 : mémoïsé pendant TTL_RAPPORT_S secondes — l'appel se
+    faisait à chaque visite de /litiges (plusieurs milliers de requêtes,
+    écritures et fsync sur le volume USB).
+    """
+    now = time.time()
+    if (_rapport_cache["valeur"] is not None
+            and now - _rapport_cache["ts"] < TTL_RAPPORT_S):
+        return _rapport_cache["valeur"]
     rapport = {"hash_identiques": 0, "formats_mixtes": 0,
                "images_orphelines": 0, "albums_sans_image": 0, "fichiers_manquants": 0}
 
@@ -413,6 +444,8 @@ def analyser(c) -> dict:
         rapport["fichiers_manquants"] += 1
 
     c.commit()
+    _rapport_cache["ts"] = time.time()
+    _rapport_cache["valeur"] = rapport
     return rapport
 
 
@@ -420,20 +453,40 @@ def analyser(c) -> dict:
 # Corbeille (D11)
 # ----------------------------------------------------------------------
 
+# Vague 2 P3.5 : rglob + stat sur un volume USB, mis en cache 1 minute —
+# corbeille_stats() était appelée à chaque visite de /litiges et par
+# /api/doublons/etats (2-10 s par visite avec beaucoup de fichiers).
+TTL_CORBEILLE_S = 60
+_corbeille_cache = {"ts": 0.0, "valeur": None}
+
+
+def invalider_corbeille():
+    _corbeille_cache["ts"] = 0.0
+    _corbeille_cache["valeur"] = None
+
+
 def corbeille_stats() -> dict:
+    now = time.time()
+    if (_corbeille_cache["valeur"] is not None
+            and now - _corbeille_cache["ts"] < TTL_CORBEILLE_S):
+        return _corbeille_cache["valeur"]
     prefix = db.music_host_prefix()
     racine = Path(db.container_path(f"{prefix}/{CORBEILLE}"))
     if not racine.is_dir():
-        return {"n_fichiers": 0, "taille": 0}
-    n, taille = 0, 0
-    for p in racine.rglob("*"):
-        if p.is_file():
-            n += 1
-            try:
-                taille += p.stat().st_size
-            except OSError:
-                pass
-    return {"n_fichiers": n, "taille": taille}
+        stats = {"n_fichiers": 0, "taille": 0}
+    else:
+        n, taille = 0, 0
+        for p in racine.rglob("*"):
+            if p.is_file():
+                n += 1
+                try:
+                    taille += p.stat().st_size
+                except OSError:
+                    pass
+        stats = {"n_fichiers": n, "taille": taille}
+    _corbeille_cache["ts"] = now
+    _corbeille_cache["valeur"] = stats
+    return stats
 
 
 def _vers_corbeille(chemin_host: str) -> str:
@@ -474,6 +527,18 @@ def _retirer_image(c, img, note: str):
 
 
 def resoudre(issue_id: int, action: str, cible: str = "a") -> dict:
+    """Résout un litige (point d'entrée public).
+
+    Vague 2 P3.1/P3.5 : invalide les caches (rapport + corbeille) après
+    mutation.
+    """
+    r = _resoudre_impl(issue_id, action, cible)
+    invalider_rapport()
+    invalider_corbeille()
+    return r
+
+
+def _resoudre_impl(issue_id: int, action: str, cible: str = "a") -> dict:
     """Résout un litige. cible : 'a' ou 'b' (doublons) — qui est conservé.
 
     Actions : conserver_a / conserver_b (le perdant → corbeille),
@@ -598,7 +663,17 @@ def resoudre(issue_id: int, action: str, cible: str = "a") -> dict:
 
 
 def purger_corbeille(confirme: bool) -> dict:
-    """Purge réelle du disque — refusé (409) tant qu'un litige est ouvert (D11)."""
+    """Purge réelle du disque — refusé (409) tant qu'un litige est ouvert (D11).
+
+    Vague 2 P3.1/P3.5 : invalide les caches après purge.
+    """
+    r = _purger_corbeille_impl(confirme)
+    invalider_rapport()
+    invalider_corbeille()
+    return r
+
+
+def _purger_corbeille_impl(confirme: bool) -> dict:
     c = db.connect()
     ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
     c.close()

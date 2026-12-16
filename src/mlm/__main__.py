@@ -1,6 +1,6 @@
 """MLM — point d'entrée du conteneur."""
 import uvicorn
-from . import config, db
+from . import auth, config, db
 
 
 def _recuperer_jobs_interrompus():
@@ -23,4 +23,11 @@ def _recuperer_jobs_interrompus():
 
 if __name__ == "__main__":
     _recuperer_jobs_interrompus()
-    uvicorn.run("mlm.app:app", host="0.0.0.0", port=config.PORT, log_level="info")
+    # Vague 2 P2.1 : pas de mot de passe = pas d'exposition LAN. Sans
+    # MLM_PASSWORD, l'application n'écoute que sur 127.0.0.1 (tunnel SSH) ;
+    # le mapping de ports du compose devient alors inopérant depuis le LAN.
+    host = "0.0.0.0" if auth.actif() else "127.0.0.1"
+    if not auth.actif():
+        print("[mlm] MLM_PASSWORD non defini -> ecoute 127.0.0.1 seulement "
+              "(vague 2 P2.1 : pas de mot de passe = pas d'accès LAN)", flush=True)
+    uvicorn.run("mlm.app:app", host=host, port=config.PORT, log_level="info")

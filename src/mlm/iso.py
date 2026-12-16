@@ -40,8 +40,14 @@ def _log(msg: str):
 
 
 def _chemin_iso_ok(chemin_host: str) -> bool:
+    """Vague 2 P2.4 : le chemin, après normalisation, doit rester dans la
+    bibliothèque (pas de traversée par .., pas de composant vide)."""
     prefix = db.music_host_prefix()
-    return chemin_host.startswith(prefix + "/")
+    p = os.path.normpath(chemin_host or "")
+    if not p.startswith(prefix + "/"):
+        return False
+    parts = p[len(prefix) + 1:].split("/")
+    return all(parts) and ".." not in parts
 
 
 def assurer_dossiers():
