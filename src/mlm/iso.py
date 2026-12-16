@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import db, indexation
+from . import db, indexation, logs
 
 FACTEUR_ESPACE = 2.5          # DSF extrait ~2-3x l'ISO (marge basse)
 TIMEOUT_EXTRACTION = 2 * 3600  # 2 h max par ISO
@@ -30,13 +30,8 @@ def _now() -> str:
 
 
 def _log(msg: str):
-    print(f"[iso] {msg}", flush=True)
-    try:
-        log_file = Path(db.data_dir()) / "iso.log"
-        with open(log_file, "a") as f:
-            f.write(f"{_now()} {msg}\n")
-    except Exception:
-        pass
+    # Vague 3 P4 : régime de logs unique (iso.log brut supprimé).
+    logs.get("iso").info(msg)
 
 
 def _chemin_iso_ok(chemin_host: str) -> bool:
@@ -174,6 +169,8 @@ def demarrer_extraction(c, chemin_iso_host: str) -> dict:
     c.commit()
     t = threading.Thread(target=_job_thread, args=(job_id, chemin_iso_host), daemon=True)
     t.start()
+    _log(f"job {job_id} démarré : {os.path.basename(chemin_iso_host)} "
+         f"({taille / 2**30:.2f} Go, estimation ~{besoin / 2**30:.2f} Go)")
     return {"ok": True, "job": job_id}
 
 
@@ -329,6 +326,7 @@ def valider_doute(job_id: int, action: str) -> dict:
         c.execute("UPDATE iso_jobs SET statut='terminee', terminee_le=?, detail=coalesce(detail,'')||' — "
                   "validation humaine : '||? WHERE id=?", (_now(), infos[0], job_id))
         c.commit()
+        _log(f"job {job_id} : validation humaine — {infos[0]}")
         return {"ok": True, "infos": infos}
     except Exception as e:
         c.rollback()

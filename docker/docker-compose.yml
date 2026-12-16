@@ -35,9 +35,9 @@ services:
       MLM_MUSIC_HOST_PREFIX: /media/philippe/ExtDisk/Music
       MLM_DATA_DIR: /data
       MLM_DB_PATH: /data/mlm.db
-      MLM_USER_AGENT: "Music-Library-Manager/1.0 (usage non commercial)"
-      MLM_SCAN_INTERVAL_MIN: "30"
-      MLM_BACKUP_RETENTION_DAYS: "7"
+      # Vague 3 : variables mortes retirées (MLM_USER_AGENT, MLM_SCAN_INTERVAL_MIN,
+      # MLM_BACKUP_RETENTION_DAYS — aucune n'était lue par le code ; l'agent MB est
+      # codé en dur dans enrichissement.py, la rétention dans scripts/backup.sh)
     restart: unless-stopped
     # Confinement
     cap_drop: [ALL]

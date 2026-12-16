@@ -1,139 +1,138 @@
-# 02 — API et frontend
+# 02 — API et frontend — état réel
 
-Le backend FastAPI sert à la fois les **pages HTML (HTMX)** et les **endpoints JSON** : un même endpoint renvoie HTML (fragment HTMX) ou JSON selon l'en-tête `Accept` (negotiation simple : `hmx-request: true` → JSON, sinon HTML). Pas de SPA, pas de build frontend : un seul serveur, un seul déploiement.
+Une seule application FastAPI (`src/mlm/app.py`) servant les **pages HTML**
+(Jinja2, templates dans `src/mlm/templates/`) et quelques **endpoints JSON**
+pour les actions sans rechargement. Pas de SPA, pas de framework HTMX, pas de
+build frontend — un peu de JavaScript vanilla (auto-actualisation des jobs,
+navigation A-Z).
 
 ## 1. Conventions
 
-- Préfixe `/api` pour tout ; base `http://127.0.0.1:8080`
-- Pagination : `?page=` / `?per_page=` (défaut 50), réponse JSON avec `total`, `page`, `per_page`
-- Dates : ISO 8601 UTC
-- Erreurs : format unique
-  ```json
-  {"detail": "message lisible", "code": "CODE_MACHINE", "contexte": {...}}
-  ```
-  Codes machine stables : `FICHIER_MANQUANT`, `FICHIER_VERROUILLE`, `ESPACE_INSUFFISANT`, `JOB_EN_COURS`, `MBID_INTRUVABLE`, `CANDIDAT_OBSOLETE`, `ISO_NON_SACD`, `PERMISSION_REFUSEE` (le conteneur tourne en user non root mais possède le volume ; le code reste prévu pour les fichiers en lecture seule)
-- Toute mutation de tags passe par le journal (D7) ; le JSON de réponse de mutation inclut `tag_writes: [ids]`
-- Après un job ISO terminé ou un lot de tags écrit : `params.lms_rescan_fait = false` → les pages affichent la bannière de rescan LMS (D10)
+- **Authentification** (vague 2) : middleware — si `MLM_PASSWORD` est défini,
+  toute route sauf `/login`, `/static/*`, `/health` exige une session (cookie
+  `mlm_session`, signé, 7 jours, HttpOnly). Sans session : 302 → `/login`
+  (pages) ou 401 (routes `/api/`). Anti brute-force : 10 échecs par IP →
+  verrouillage 10 min (429).
+- **Formulaires** : POST → **303 + `?msg=...`** (message affiché en page,
+  bandeau vert/rouge) — jamais de JSON renvoyé à un navigateur (vague 1, P0.4)
+- **Routes JSON** (`/api/*`) : réponses compactes `{"ok":..., "erreur":...}`
+  ou listes ; utilisées par les boutons « sans rechargement » (jobs, états)
+- **Codes** : 404 (entité introuvable), 401 (non authentifié), 409 (conflit :
+  litige ouvert avant purge corbeille, job déjà actif), 429 (login verrouillé)
+- **Dates** : UTC, format `AAAA-MM-JJ HH:MM:SS`
+- **Bannière rescan LMS** (D10) : affichée sur les pages principales quand une
+  modification (extraction ISO, enrichissement validé) n'a pas encore été
+  accusée ; l'accusé est un réglage `settings.rescan_ack`
+- Compteurs permanents dans la navigation : litiges ouverts, albums en quarantaine
 
-## 2. Catalogue et navigation (F2)
+## 2. Authentification et administration
 
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/catalogue` | Page d'accueil : compteurs globaux (albums, pistes, par format, par statut), bannière LMS, compteurs quarantaine/incomplets |
-| GET | `/api/genres` | Liste des genres (premier niveau de l'arborescence) |
-| GET | `/api/genres/{genre}` | Albums du genre, avec statut, pochette, n_pistes |
-| GET | `/api/albums/{id}` | Fiche album : pistes triées par disque/piste, pochette, statut, liens (ISO source, candidat enrichissement) |
-| GET | `/api/artists` / `/api/artists/{id}` | Index des artistes / fiche artiste (ses albums) |
-| GET | `/api/quarantaine` | Albums/pistes en statut quarantaine (F5/D5) |
-| GET | `/api/iso` | Vue ISO : liste des ISO détectés (D9), statut, taille, bouton « extraire », indicateur espace disque |
-| GET | `/api/anomalies` | Vue F7 : fichiers manquants, images orphelines, albums sans image, pistes orphelines |
+| GET | `/login` | Formulaire de mot de passe |
+| POST | `/login` | 302 + cookie si bon ; 401 sinon ; 429 si verrouillé |
+| POST | `/logout` | Efface le cookie |
+| GET | `/health` | `{"ok":true}` — **ouvert sans session** (healthcheck Docker) |
+| GET | `/api/admin/sante` | Compteurs (albums/pistes/litiges) + intégrité — protégé par session (vague 2, P2.6) |
 
-Paramètres de filtre communs : `?statut=`, `?format=`, `?genre=`, `?annee_de=&annee_a=`, `?q=` (plein texte, voir §3).
+## 3. Catalogue et navigation (F2)
 
-## 3. Recherche (F3)
-
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/recherche?q=&genre=&statut=&format=` | Plein texte (titre, compositeur, artiste, album) via FTS5 + filtres combinés. Résultats groupés albums/pistes, score de pertinence |
+| GET | `/` | Tableau de bord : compteurs globaux (par format, statut), bannières, lien litiges |
+| GET | `/artistes` | Index des artistes avec navigation A-Z (vague 1, P0.5) |
+| GET | `/artistes/{id}` | Fiche artiste : ses albums (n_albums calculé dans la requête) |
+| GET | `/albums/{id}` | Fiche album : pistes triées, pochette, statut, boutons Éditer / Enrichir |
+| GET | `/pochettes/{id}` | Service de l'image (réel chemin, `realpath` confiné à la bibliothèque — vague 2, P2.4) |
+| GET | `/recherche` | Plein texte + filtres (genre, format, statut) — LIKE paramétré, doc 01 §4 |
 
-Exemple : `GET /api/recherche?q=blue+pillow&genre=Jazz&format=dsf`.
+## 4. Édition des métadonnées (F4) et journal (D7)
 
-## 4. Édition des métadonnées (F4)
-
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/albums/{id}/edition` | Formulaire d'édition album (champs D2, pochette) |
-| PATCH | `/api/albums/{id}` | Écriture des champs album → tags FLAC/WAV/DSF **de tous les fichiers de l'album** + journal (D7) |
-| PATCH | `/api/tracks/{id}` | Écriture des champs piste → tag du fichier + journal |
-| POST | `/api/albums/{id}/pochette` | Association/remplacement de la pochette externe ; `?integree=true` intègre aussi l'image dans les tags (FLAC block picture, WAV/DSF APIC) |
-| POST | `/api/batch` | Édition en masse : `{cibles: ["track:12", "album:34"], champs: {...}, champ_uniques: {}}` — un lot = un job court, journalisation par écriture |
+| GET | `/albums/{id}/editer` | Formulaire album (4 champs + case « appliquer aux pistes ») + un formulaire par piste (6 champs) |
+| POST | `/albums/{id}/editer` | Écriture des tags (toutes les pistes si case cochée) + base + journal ; **rollback de la base si un fichier échoue** (vague 1, P1.5) |
+| POST | `/pistes/{id}/editer` | Écriture d'une piste |
+| POST | `/albums/{id}/pochette` | Upload de pochette : plafond 30 Mo, anti-bomb Pillow (40 Mpx), normalisation JPEG ≤ 1000 px, nommée d'après l'album (D3) ; case optionnelle d'intégration dans les tags (FLAC/DSF) |
+| GET | `/journal` | Vue du journal D7 (filtres source/type/texte) |
+| POST | `/journal/annuler/{id}` | Réécrit l'ancienne valeur (fichier + base) et journalise l'annulation |
 
-Règle d'écriture : un champ à valeur vide dans le payload **ne supprime pas** le tag existant (suppression explicite par `supprimer: ["champ"]`). En cas de blocs de tags multiples incohérents sur un fichier, la politique par format s'applique (cadrage §7, confirmée par le doc 04 pour WAV).
+Règle d'écriture : **champ vide du formulaire = tag conservé tel quel** —
+l'effacement ne passe que par l'annulation journalisée. Les échecs d'écriture
+sont logués (fichier + erreur, doc 03 §6) et affichés en page.
 
-## 5. File de jobs (transversal)
+## 5. Module ISO (F8)
 
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/jobs` | File : jobs en attente, en cours (progression), terminés (24 h) |
-| GET | `/api/jobs/{id}` | Détail d'un job : statut, progression, log (500 dernières lignes), détail d'erreur |
-| POST | `/api/jobs/{id}/annuler` | Annulation (interdit en cours de suppression d'ISO : point de non-retour) |
+| GET | `/iso` | Vue ISO : ISO détectés (statut, taille), jobs, paramètre « Conserver les ISO », bannière rescan |
+| POST | `/iso/demarrer` | Démarre l'extraction : chemin confiné à la bibliothèque (vague 2, P2.4), vérification d'espace (ISO × 2,5), refus si un job ISO est actif (409) |
+| POST | `/iso/jobs/{id}/valider` | Validation humaine d'un job en `validation_humaine` : `supprimer_iso` / `conserver_iso` (D4/D11) |
+| POST | `/iso/param` | Bascule `keep_iso` (D4) |
+| GET | `/api/iso/etats` | JSON : jobs + ISO (auto-actualisation de la page) |
 
-Séquentiel : un seul job à la fois (extraction ISO, lots de tags, calcul de hash, scan complet). Lancer un job alors qu'un autre est en cours → code `JOB_EN_COURS`, il file en attente.
+Déroulé (statuts `iso_jobs`) : `attente` → `en_cours` (sacd_extract, timeout
+2 h) → `verif_integrite` (nb pistes vs TOC, en-têtes DSF lisibles) →
+`terminee` (ISO supprimé si vérification OK et `keep_iso` inactif) |
+`validation_humaine` (+ litige `doute_iso`, ISO conservé) en cas de doute |
+`echec` (ISO conservé). Reprise : interruption → job passé en `echec` au
+démarrage (vague 1, P1.2) ; re-cliquer « Extraire » est sûr (sacd_extract
+réécrit au même nom).
 
-## 6. Module ISO (F8)
+## 6. Enrichissement MusicBrainz (F9)
 
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| POST | `/api/iso/{id}/extraire` | Démarre le job : vérifie l'espace disque (capacité ≥ taille ISO × 3 + marge) → code `ESPACE_INSUFFISANT` sinon |
-| POST | `/api/iso/{id}/validation` | Validation humaine de la suppression de l'ISO (D4) : `{decision: "supprimer" \| "conserver"}` |
-| POST | `/api/quarantaine/{album_id}/classer` | Sortie de quarantaine (D5) : après enrichissement validé, déplacement de `Music/_a_classer/...` vers `Music/<Genre>/Artiste/Album` (genre de repli « Divers ») ; mise à jour des chemins en base ; bannière LMS |
+| GET | `/enrichissement` | Liste des albums éligibles (incomplets, quarantaine, sans pochette) — onglets Tous / Incomplets / Quarantaine / **Exclus** |
+| POST | `/enrichissement/{id}/rechercher` | Recherche MusicBrainz (1 req/s, retries, repli titre seul) → candidats dans la base → 303 vers la vue de comparaison |
+| GET | `/enrichissement/album/{id}` | Vue de comparaison : diff côte à côte, score, sélection par champ (cases), boutons Valider / Rejeter / **Laisser tel quel** |
+| POST | `/enrichissement/album/{id}/valider` | Écriture des champs cochés : tags + MBID (D1, frames TXXX **préservées** — vague 1, P1.1) + base + journal ; pochette cochée → téléchargement CAA (D3) ; **sortie de quarantaine automatique** après validation (cadrage §9.6, actée vague 3) |
+| POST | `/enrichissement/album/{id}/rejeter` | Passe les candidats `en_attente` en `rejete` (aucune écriture fichier) |
+| POST | `/enrichissement/{id}/exclure` | « Laisser tel quel » : flag `enrich_exclu` — sortie de la liste, réversible, sans écriture fichier |
+| POST | `/enrichissement/{id}/inclure` | Réinclusion (lève le flag) |
+| GET | `/api/enrichissement/etats` | JSON : compteurs par onglet |
 
-Déroulé d'un job d'extraction (statuts de `iso_jobs`) :
-1. `attente` → `en_cours` : `sacd_extract` (processus enfant, log capturé) écrit dans `Music/_a_classer/<Artiste|nom-ISO>/<Album|nom-ISO>/NN - Titre.dsf`
-2. `verif_integrite` : nb pistes = TOC, en-têtes DSF lisibles, tailles cohérentes
-3. Si vérification OK **et** `params.conserver_iso = false` **et** aucun doute (les 3 critères passent strictement) : suppression de l'ISO → `terminee`, `iso_supprime = 1`
-4. Si conservation paramétrée ou **doute** (un critère échoue de peu, ex. piste en moins) : `validation_humaine` — l'utilisateur tranche via `/api/iso/{id}/validation`
-5. Si échec dur (ISO illisible, sacd_extract en erreur) : `echec`, détail dans `iso_jobs.detail`, ISO conservé
-6. Reprise : au boot, un job `en_cours`/`suspendue` est relancé ; les pistes déjà écrites sont comptées (pas de doublon)
+Règle : **aucune écriture sans validation humaine** (F9.4). Sortie de
+quarantaine : déplacement `Music/_a_classer/...` → `Music/<Genre>/<Artiste>/<Album>`
+(genre de repli « Divers », composants assainis anti-traversée — vague 2, P2.3) ;
+conflit de destination → aucun déplacement, litige créé, l'album reste en
+quarantaine (D11). C'est le **seul déplacement** effectué par l'application.
 
-## 7. Enrichissement MusicBrainz (F9)
+## 7. Litiges, doublons, corbeille (F7, F10, D11)
 
-| Méthode | Endpoint | Rôle |
+| Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/enrichissement/incomplets` | Liste des albums incomplets + quarantaine, avec existence d'un candidat |
-| POST | `/api/albums/{id}/enrichissement/rechercher` | Lancement de la recherche (asynchrone, job `autre`) : MBID existant → lookup direct ; sinon artiste+titre ; sinon noms de fichiers. Renseigne `enrich_candidates` |
-| GET | `/api/albums/{id}/enrichissement` | Vue de validation : diff côte à côte (actuel vs proposé), score, candidates multiples, cases par champ |
-| POST | `/api/albums/{id}/enrichissement/valider` | `{mbid, champs: {nom: valeur}}` — sélection par champ : seuls les champs cochés sont écrits. Écrit tags (D1, D2) + journal (D7) + base. Pochette cochée → téléchargement Cover Art Archive (D3) |
-| POST | `/api/albums/{id}/enrichissement/rejeter` | `{mbid, raison}` — statut `rejete` |
-| POST | `/api/albums/{id}/enrichissement/sans-candidat` | Marque l'album « sans candidat » : plus de recherche automatique tant que l'utilisateur ne relance pas |
+| GET | `/litiges` | Vue unique : compteurs par type, litiges ouverts avec action, jobs en cours (auto-actualisation), **bouton « Purger la corbeille » inactif tant qu'un litige est ouvert** |
+| POST | `/litiges/{id}/resoudre` | Actions : `conserver_a`/`conserver_b` (le perdant → corbeille), `exclure_catalogue` (fichier intact), `corbeille` (fichier → corbeille), `ignorer` — **le nom de l'action prime sur le paramètre cible** (vague 6) |
+| POST | `/doublons/hash` | Job de hash SHA-256 (tronqué 64 hex) des pistes non hashées — en arrière-plan |
+| POST | `/litiges/{id}/mesurer` | Job de mesure LRA/LUFS (ffmpeg ebur128, DSD→PCM) des pistes du litige |
+| POST | `/corbeille/purge` | **409 tant qu'un litige est ouvert** + confirmation obligatoire ; purge réelle de `Music/_corbeille/` |
+| GET | `/api/doublons` | Déclenche l'analyse (détecte doublons par titre puis par hash, orphelins) — résultat immédiat |
+| POST | `/api/doublons/analyzer` | Job hash (JSON) |
+| POST | `/api/doublons/measure` | Job mesure (JSON) |
+| POST | `/api/corbeille/purge` | JSON : purge (mêmes règles que la route HTML) |
+| POST | `/api/litiges/{id}` | JSON : résolution (mêmes règles) |
+| GET | `/api/doublons/etats` | JSON : compteurs litiges/corbeille/jobs (auto-actualisation) |
 
-Règle : **aucune écriture sans appel `valider`** (cadrage F9.4). La validation alimente aussi la sortie de quarantaine (l'album validé sort de `Music/_a_classer/` uniquement via `/api/quarantaine/{id}/classer`, pas automatiquement — l'utilisateur garde la main sur le déplacement).
+Le rapport d'analyse est **mémoïsé 5 minutes** (vague 2, P3.1) : la visite de la
+vue ne recalcule pas à chaque coup le self-join sur 28 000 pistes ; toute
+mutation invalide le cache. La corbeille est mémoïsée de même (vague 2, P3.5).
 
-## 8. Litiges (F10) et doublons/orphelins (F7)
+## 8. Écrans
 
-**File centrale des litiges** — tout ce qui demande une décision humaine (D11) :
+| Écran | Contenu |
+|---|---|
+| Tableau de bord (`/`) | Compteurs, bannières (rescan LMS), accès rapide |
+| Artistes (`/artistes`) | Index A-Z (filtrage JS par initiale, vague 1 P0.5) |
+| Fiche artiste | Albums de l'artiste (pochette, année, statut) |
+| Fiche album | Pochette, tableau des pistes (format d'échantillonnage, durée, statut), boutons Éditer / Enrichir |
+| Édition (`/albums/{id}/editer`) | Formulaire album + formulaires pistes (un `<form>` par `<tr>`, vague 1 P0.1) |
+| Journal (`/journal`) | Historique D7 filtrable, bouton d'annulation par ligne |
+| Recherche (`/recherche`) | Zone + filtres, résultats albums/pistes |
+| ISO (`/iso`) | Table des ISO + jobs + paramètre « Conserver les ISO » |
+| Enrichir (`/enrichissement`) | Onglets d'éligibilité, comparaison côte à côte, sélection par champ |
+| Litiges (`/litiges`) | File unique des litiges, comparaison doublons (LRA/LUFS), purge corbeille conditionnée |
 
-| Méthode | Endpoint | Rôle |
-|---|---|---|
-| GET | `/api/litiges?statut=ouvert&type=doublon` | File des litiges (compteur global renvoyé dans chaque réponse d'API) |
-| GET | `/api/litiges/{id}` | Détail : description, entités, comparaison côte à côte (doublons : **format d'échantillonnage, Dynamic Range (LRA R128)**, durée, complétude des tags) |
-| POST | `/api/litiges/{id}` | `{action: "conserver_a" \| "conserver_b" \| "exclure_catalogue" \| "corbeille" \| "ignorer", confirme: bool}` — résolution individuelle ; `corbeille` = déplacement vers `Music/_corbeille/` (jamais de purge disque par l'application) |
-
-**Doublons et orphelins** (alimente la file des litiges) :
-
-| Méthode | Endpoint | Rôle |
-|---|---|---|
-| POST | `/api/doublons/analyzer` | Job de calcul des hash (SHA-256) des pistes non hashées ; séquentiel, en arrière-plan |
-| POST | `/api/doublons/measure` | Job de mesure **LRA (R128) + loudness intégrée** des pistes concernées (décodage `ffmpeg`, DSD→PCM ; séquentiel, en arrière-plan) — alimente la comparaison des doublons (D11) |
-| POST | `/api/corbeille/purge` | Purge de `Music/_corbeille/` : **refusé (409) tant qu'un litige est ouvert** ; actif uniquement quand la file est intégralement résolue ; confirmation obligatoire (`confirme: true`) (D11) |
-| GET | `/api/doublons` | Rapport : paires de hash identiques, pistes de même titre/album en formats mixtes, images orphelines, albums sans image, fichiers manquants (D6) — crée les issues correspondantes |
-
-Règles : aucune action en masse (D6, D11) ; toute résolution est journalisée (`tag_writes` + `issues.resolu_le`) ; le compteur de litiges ouverts est visible en permanence dans la navigation (comme le compteur de quarantaine).
-
-## 9. Administration
-
-| Méthode | Endpoint | Rôle |
-|---|---|---|
-| POST | `/api/admin/reindex` | Rescan complet (reconstruit la base) |
-| POST | `/api/admin/scan-incremental` | Scan incrémental (dépôt de nouveaux fichiers, F6) |
-| GET | `/api/admin/params` / PUT | Lecture/écriture de `params` (conserver_iso, chemins, user_agent…) |
-| POST | `/api/admin/sauvegarde` | Déclenche une sauvegarde SQLite immédiate |
-| GET | `/api/admin/sante` | `integrity_check`, espace disque, état du worker, dernière sauvegarde |
-
-Le scan incrémental (F6) tourne aussi automatiquement toutes les 30 min (paramétrable) : nouveaux fichiers sous `Music/` → indexés ; `Music/_depot_iso/` non vide → alerte dans la vue ISO (D9).
-
-## 10. Écrans frontend (HTMX)
-
-| Écran | Contenu principal | HTMX |
-|---|---|---|
-| Catalogue | Compteurs, bannières (LMS, quarantaine), liens genres/quarantaine/ISO/anomalies | `hx-get` sur les compteurs pour rafraîchir sans recharger |
-| Genre / Artiste | Liste d'albums (pochette, titre, année, statut, n_pistes) | pagination `hx-get` |
-| Fiche album | Pochette, tableau des pistes, boutons : éditer, rechercher (F9), journal des écritures | `hx-patch` sur le formulaire d'édition en place |
-| Recherche | Zone + filtres, résultats groupés | `hx-get` |
-| ISO | Table des ISO : taille, statut, progression du job, boutons extraire/valider/conserver | `hx-get` auto-actualisation du job en cours (`hx-trigger="every 2s"`) |
-| Enrichissement | Vue diff côte à côte, cases par champ, score, candidates | `hx-post` valider/rejeter, rechargement de la vue |
-| Litiges | File unique : liste des litiges ouverts par type, comparaison côte à côte (format d'échantillonnage, DR/LRA, durée, tags), action individuelle avec confirmation ; **bouton « Purger la corbeille » inactif tant qu'un litige est ouvert** | `hx-post` par action, compteur global dans la navigation |
-| Jobs | File, progression, logs | auto-actualisation |
-| Administration | Paramètres, boutons scan/sauvegarde, santé | formulaires classiques |
-
-Principes UI : une bannière permanente de rescan LMS quand `lms_rescan_fait = false` ; les compteurs de quarantaine **et de litiges** ouverts visibles sur toutes les pages ; les actions destructrices (suppression ISO, corbeille, rescan complet) ont une case « je confirme » qui doit être cochée — jamais de confirmation par timeout. Rappel D11 : aucune suppression sans validation humaine.
+Principes UI : messages d'action en bandeau de page (jamais de JSON navigué) ;
+confirmations par case obligatoire pour les actions destructrices (jamais par
+timeout) ; compteurs litiges/quarantaine permanents dans la navigation.

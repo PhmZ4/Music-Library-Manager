@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, db, doublons, enrichissement, formatage, iso, tags
+from . import auth, config, db, doublons, enrichissement, formatage, iso, logs, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
@@ -74,6 +74,7 @@ def login_submit(request: Request, next: str = Form("/"), mot_de_passe: str = Fo
     ip = request.client.host if request.client else "?"
     reste = auth.verrouille(ip)
     if reste:
+        logs.get("auth").warning("login refusé (verrouillage) : ip=%s (%d s restants)", ip, reste)
         return templates.TemplateResponse(
             request, "login.html",
             _ctx(request, next=cible,
@@ -82,10 +83,12 @@ def login_submit(request: Request, next: str = Form("/"), mot_de_passe: str = Fo
     reussi = auth.verifier_mot_de_pass(mot_de_passe)
     auth.enregistrer_essai(ip, reussi)
     if reussi:
+        logs.get("auth").info("login réussi : ip=%s", ip)
         r = RedirectResponse(cible, status_code=302)
         r.set_cookie(auth.COOKIE, auth.creer_token(), max_age=auth.DUREE_SESSION_S,
                      httponly=True, samesite="lax", path="/")
         return r
+    logs.get("auth").warning("login échoué (mot de passe incorrect) : ip=%s", ip)
     return templates.TemplateResponse(
         request, "login.html", _ctx(request, next=cible, erreur="Mot de passe incorrect."),
         status_code=401)
@@ -93,6 +96,7 @@ def login_submit(request: Request, next: str = Form("/"), mot_de_passe: str = Fo
 
 @app.post("/logout")
 def logout():
+    logs.get("auth").info("déconnexion")
     r = RedirectResponse("/login", status_code=302)
     r.delete_cookie(auth.COOKIE, path="/")
     return r
@@ -539,6 +543,11 @@ def editer_album(album_id: int,
         # rétablie — elle ne doit jamais diverger des fichiers (l'utilisateur
         # corrige puis retente).
         if n_err:
+            # Vague 3 P4 : les échecs d'écriture de tags sont logués
+            # (fichier + erreur) — avant, ils ne vivaient que dans la réponse HTTP.
+            logs.get("edition").error(
+                "édition album %d : %d échec(s) d'écriture de tags — base rétablie : %s",
+                album_id, n_err, " ; ".join(erreurs[:5])[:400])
             c.rollback()
             c.close()
             return RedirectResponse(
@@ -607,6 +616,8 @@ def editer_piste(track_id: int,
         return RedirectResponse(
             f"/albums/{t['album_id']}/editer?msg=" + quote(msg), status_code=303)
     except Exception as e:
+        logs.get("edition").error("édition piste %d : échec d'écriture : %s",
+                                  track_id, str(e)[:200])
         c.rollback()
         c.close()
         return RedirectResponse(
@@ -678,7 +689,11 @@ def remplacer_pochette(album_id: int,
     try:
         with open(cible, "wb") as f:
             f.write(jpeg)
+        logs.get("edition").info("pochette écrite : %s (%d px, %d octets)",
+                                 cible_host, im.width, len(jpeg))
     except OSError as e:
+        logs.get("edition").error("pochette %s : écriture échouée : %s",
+                                  cible_host, str(e)[:150])
         c.close()
         return RedirectResponse(
             f"/albums/{album_id}?msg=" + quote(
@@ -1249,6 +1264,10 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
                   (album_id,))
         c.execute("UPDATE enrich_candidates SET statut='valide' WHERE id=?", (candidat_id,))
         _demande_rescan(c)
+        if erreurs:
+            logs.get("enrich").warning(
+                "validation album %d : %d erreur(s) : %s",
+                album_id, len(erreurs), " ; ".join(erreurs[:5])[:400])
         c.commit()
         c.close()
         msg = " · ".join(infos) + (f" — {len(erreurs)} erreur(s)" if erreurs else "")

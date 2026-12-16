@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import db
+from . import db, logs
 
 CORBEILLE = "_corbeille"
 CHUNK = 4 * 1024 * 1024
@@ -31,12 +31,8 @@ def _now() -> str:
 
 
 def _log(msg: str):
-    print(f"[doublons] {msg}", flush=True)
-    try:
-        with open(Path(db.data_dir()) / "doublons.log", "a") as f:
-            f.write(f"{_now()} {msg}\n")
-    except OSError:
-        pass
+    # Vague 3 P4 : régime de logs unique (doublons.log brut supprimé).
+    logs.get("doublons").info(msg)
 
 
 def _journal(c, entite_type: str, entite_id: int, chemin: str, changements: list,
@@ -74,6 +70,9 @@ def _job_fin(job_id: int, statut: str = "terminee", detail: str = None):
               (statut, detail, _now(), job_id))
     c.commit()
     c.close()
+    # Vague 3 P4 : fin / erreur de job dans le log applicatif.
+    (logs.get("job").error if statut == "echec" else logs.get("job").info)(
+        "job %d (%s) : %s", job_id, statut, detail or "")
 
 
 def jobs_actifs(type: str) -> list:
@@ -122,6 +121,7 @@ def lancer_hash() -> dict:
     c = db.connect()
     job_id = _job_ins(c, "hash", total)
     c.close()
+    logs.get("job").info("job hash %d démarré : %d piste(s) à hasher", job_id, total)
     threading.Thread(target=_job_hash, args=(job_id,), daemon=True).start()
     return {"ok": True, "job": job_id, "total": total}
 
@@ -202,6 +202,8 @@ def lancer_mesure(track_ids: list) -> dict:
     c = db.connect()
     job_id = _job_ins(c, "mesure", len(rows))
     c.close()
+    logs.get("job").info("job mesure %d démarré : %d piste(s) (LRA/LUFS)",
+                         job_id, len(rows))
     threading.Thread(target=_job_mesure, args=(job_id, [r["id"] for r in rows]),
                      daemon=True).start()
     return {"ok": True, "job": job_id, "total": len(rows)}
@@ -499,6 +501,8 @@ def _vers_corbeille(chemin_host: str) -> str:
     if dest.exists():
         dest = dest.with_name(f"{dest.stem}.{int(datetime.now().timestamp())}{dest.suffix}")
     shutil.move(str(src), str(dest))
+    # Vague 3 P4 : tout déplacement disque est logué.
+    logs.get("corbeille").info("corbeille : %s -> %s", chemin_host, f"{prefix}/{CORBEILLE}/{rel}")
     return f"{prefix}/{CORBEILLE}/{rel}"
 
 
