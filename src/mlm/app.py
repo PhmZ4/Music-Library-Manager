@@ -8,7 +8,7 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -26,6 +26,23 @@ templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
 templates.env.filters["duree_album"] = formatage.duree_album  # vague 1 P0.3 : duree_album = secondes
 templates.env.filters["format_audio"] = lambda v, sr, bd, dsd: formatage.format_audio(v, sr, bd, dsd)
+
+
+def _db1(v) -> str:
+    """LRA/LUFS en dB, virgule française : 11.23 -> '11,2'."""
+    return f"{v:.1f}".replace(".", ",")
+
+
+def _taille(o: float) -> str:
+    if o >= 1 << 30:
+        return f"{o / (1 << 30):.2f} Go".replace(".", ",")
+    if o >= 1 << 20:
+        return f"{o / (1 << 20):.0f} Mo"
+    return f"{o / 1024:.0f} Ko"
+
+
+templates.env.filters["db"] = _db1
+templates.env.filters["taille"] = _taille
 
 
 # Fichiers statiques (style.css — le montage manquait : les pages étaient sans
@@ -204,31 +221,155 @@ def tableau_de_bord(request: Request):
     return templates.TemplateResponse(request, "tableau_de_bord.html", _ctx(request, s=stats))
 
 
-@app.get("/artistes")
-def liste_artistes(request: Request, q: str = ""):
-    c = db.connect()
-    # Vague 1, P1.7b : n_albums est calculé — la colonne artists.n_albums
-    # n'était jamais maintenue (toujours 0, affichée partout).
+# ----------------------------------------------------------------------
+# Catalogue — vue unifiée (remplace Artistes + Recherche)
+# ----------------------------------------------------------------------
+
+PAGE_CATALOGUE = 48  # albums par page
+
+# Tri de l'onglet Albums. « dr » est spécial : les albums non mesurés
+# (dr NULL) restent en bas quel que soit le sens.
+ORDRES_ALBUMS = {
+    "titre": "a.titre COLLATE NOCASE",
+    "artiste": "ar.nom COLLATE NOCASE",
+    "annee": "a.annee COLLATE NOCASE",
+    "statut": ("CASE a.statut WHEN 'quarantaine' THEN 0 WHEN 'incomplet' THEN 1"
+               " WHEN 'manquant' THEN 2 ELSE 3 END"),
+}
+
+BASE_ALBUMS_SQL = """
+    SELECT a.*, ar.nom AS artiste,
+           (SELECT avg(t.lra) FROM tracks t WHERE t.album_id=a.id AND t.lra IS NOT NULL) AS dr,
+           (SELECT count(*) FROM tracks t WHERE t.album_id=a.id AND t.lra IS NOT NULL) AS n_lra,
+           i.id AS img_id
+    FROM albums a
+    LEFT JOIN artists ar ON ar.id = a.artist_id
+    LEFT JOIN images i ON i.album_id = a.id
+"""
+
+
+def _catalogue_filtres_albums(q: str, genre: str, annee: str):
+    """WHERE partagé entre le COUNT et le SELECT (mêmes paramètres)."""
+    where, args = ["1=1"], []
     if q:
-        rows = c.execute(
-            "SELECT a.id, a.nom, a.mbid, "
-            "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
-            "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
-            "FROM artists a WHERE a.nom LIKE ? ORDER BY a.nom LIMIT 500",
-            (f"%{_q(q)}%",)).fetchall()
+        where.append("(a.titre LIKE ? OR ar.nom LIKE ?)")
+        args += [f"%{_q(q)}%"] * 2
+    if genre:
+        where.append("a.genre = ?")
+        args.append(genre)
+    if annee:
+        where.append("a.annee = ?")
+        args.append(annee)
+    return " AND ".join(where), args
+
+
+@app.get("/catalogue")
+def catalogue(request: Request, tab: str = "albums", q: str = "", genre: str = "",
+              annee: str = "", format: str = "", tri: str = "titre", sens: str = "",
+              page: int = 1):
+    """Vue unifiée du catalogue : Albums (grille + tri DR), Artistes (A-Z),
+    Pistes (recherche). Remplace /artistes et /recherche (redirections)."""
+    c = db.connect()
+    stats = {
+        "pistes": c.execute("SELECT count(*) FROM tracks").fetchone()[0],
+        "albums": c.execute("SELECT count(*) FROM albums").fetchone()[0],
+        "artistes": c.execute("SELECT count(*) FROM artists").fetchone()[0],
+    }
+    genres = [r[0] for r in c.execute(
+        "SELECT DISTINCT genre FROM albums WHERE genre IS NOT NULL AND genre != ''"
+        " ORDER BY genre").fetchall()]
+    formats = [r[0] for r in c.execute(
+        "SELECT DISTINCT format FROM tracks ORDER BY format").fetchall()]
+    annees = [r[0] for r in c.execute(
+        "SELECT DISTINCT annee FROM albums WHERE annee IS NOT NULL AND annee != ''"
+        " ORDER BY annee DESC").fetchall()]
+
+    rows, initiales, total_albums, n_pages = [], [], 0, 1
+    if tab == "artistes":
+        if q:
+            rows = c.execute(
+                "SELECT a.id, a.nom, a.mbid, "
+                "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
+                "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
+                "FROM artists a WHERE a.nom LIKE ? ORDER BY a.nom LIMIT 500",
+                (f"%{_q(q)}%",)).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT a.id, a.nom, a.mbid, "
+                "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
+                "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
+                "FROM artists a ORDER BY a.nom LIMIT 1100").fetchall()
+        for r in rows:
+            ini = (r["nom"][:1] or "#").upper()
+            if not initiales or initiales[-1][0] != ini:
+                initiales.append((ini, r["id"]))
+    elif tab == "pistes":
+        where, args = ["1=1"], []
+        if q:
+            where.append("(t.titre LIKE ? OR a.titre LIKE ? OR ar.nom LIKE ?)")
+            args += [f"%{_q(q)}%"] * 3
+        if genre:
+            where.append("a.genre = ?")
+            args.append(genre)
+        if annee:
+            where.append("(a.annee = ? OR t.annee = ?)")
+            args += [annee, annee]
+        if format:
+            where.append("t.format = ?")
+            args.append(format)
+        rows = c.execute(f"""
+            SELECT t.id AS tid, t.titre, t.duree_ms, t.format, t.sample_rate, t.bit_depth,
+                   t.dsd_rate, t.statut, t.lra, a.id AS aid, a.titre AS album_titre,
+                   a.annee AS album_annee, ar.id AS arid, ar.nom AS artiste
+            FROM tracks t JOIN albums a ON a.id=t.album_id JOIN artists ar ON ar.id=a.artist_id
+            WHERE {' AND '.join(where)}
+            ORDER BY ar.nom, a.annee, a.titre, t.num_piste
+            LIMIT 500""", args).fetchall()
     else:
+        tab = "albums"
+        where_sql, args = _catalogue_filtres_albums(q, genre, annee)
+        total_albums = c.execute(
+            f"SELECT count(*) FROM albums a LEFT JOIN artists ar ON ar.id=a.artist_id"
+            f" WHERE {where_sql}", args).fetchone()[0]
+        n_pages = max(1, (total_albums + PAGE_CATALOGUE - 1) // PAGE_CATALOGUE)
+        page = max(1, min(page, n_pages))
+        if tri not in ORDRES_ALBUMS and tri != "dr":
+            tri = "titre"
+        if sens not in ("0", "1"):
+            sens = "0" if tri == "dr" else "1"
+        if tri == "dr":
+            order = "dr IS NULL, " + ("dr DESC" if sens == "0" else "dr ASC")
+        else:
+            order = ORDRES_ALBUMS[tri] + (" DESC" if sens == "0" else " ASC")
         rows = c.execute(
-            "SELECT a.id, a.nom, a.mbid, "
-            "(SELECT count(*) FROM artist_aliases al WHERE al.artist_id=a.id) AS n_alias, "
-            "(SELECT count(*) FROM albums ab WHERE ab.artist_id=a.id) AS n_albums "
-            "FROM artists a ORDER BY a.nom LIMIT 1100").fetchall()
-    initiales = []
-    for r in rows:
-        ini = (r["nom"][:1] or "#").upper()
-        if not initiales or initiales[-1][0] != ini:
-            initiales.append((ini, r["id"]))
+            BASE_ALBUMS_SQL + f" WHERE {where_sql} ORDER BY {order} LIMIT ? OFFSET ?",
+            args + [PAGE_CATALOGUE, (page - 1) * PAGE_CATALOGUE]).fetchall()
     c.close()
-    return templates.TemplateResponse(request, "artistes.html", _ctx(request, rows=rows, q=q, initiales=initiales))
+    filtres = urlencode({k: v for k, v in
+                         (("q", q), ("genre", genre), ("annee", annee), ("format", format)) if v})
+    # Précalculé pour le template (Jinja n'apprécie pas `is not none` en générateur)
+    dr_vus = any(r["dr"] is not None for r in rows) if tab == "albums" else False
+    return templates.TemplateResponse(request, "catalogue.html", _ctx(request,
+        tab=tab, rows=rows, initiales=initiales, q=q, genre=genre, annee=annee,
+        format=format, tri=tri if tab == "albums" else "titre", sens=sens,
+        page=page, n_pages=n_pages, total_albums=total_albums, filtres=filtres,
+        dr_vus=dr_vus, genres=genres, formats=formats, annees=annees, stats=stats))
+
+
+@app.get("/artistes")
+def liste_artistes(q: str = ""):
+    """Route legacy — la vue unifiée est /catalogue?tab=artistes."""
+    return RedirectResponse(
+        "/catalogue?tab=artistes" + (f"&q={quote(q)}" if q else ""), status_code=303)
+
+
+@app.get("/recherche")
+def recherche(q: str = "", genre: str = "", annee: str = "", format: str = ""):
+    """Route legacy — la vue unifiée est /catalogue?tab=pistes."""
+    extra = urlencode({k: v for k, v in
+                       (("q", q), ("genre", genre), ("annee", annee), ("format", format)) if v})
+    return RedirectResponse("/catalogue?tab=pistes" + (f"&{extra}" if extra else ""),
+                            status_code=303)
 
 
 @app.get("/artistes/{artist_id}")
@@ -259,9 +400,16 @@ def page_album(request: Request, album_id: int, msg: str = ""):
         "SELECT * FROM tracks WHERE album_id=? ORDER BY num_disque, num_piste, titre",
         (album_id,)).fetchall()
     image = c.execute("SELECT * FROM images WHERE album_id=?", (album_id,)).fetchone()
+    # DR moyen de l'album : moyenne des LRA mesurées (calcul à la volée,
+    # toujours cohérent — aucune colonne à maintenir).
+    dr_row = c.execute(
+        "SELECT avg(lra), count(*) FROM tracks WHERE album_id=? AND lra IS NOT NULL",
+        (album_id,)).fetchone()
+    dr = (dr_row[0], dr_row[1]) if dr_row and dr_row[0] is not None else None
     c.close()
     return templates.TemplateResponse(request, "album.html",
-                                      _ctx(request, a=album, art=artist, tracks=tracks, img=image, msg=msg))
+                                      _ctx(request, a=album, art=artist, tracks=tracks,
+                                           img=image, dr=dr, msg=msg))
 
 
 @app.get("/pochettes/{image_id}")
@@ -281,40 +429,6 @@ def pochette(image_id: int):
     if not real.startswith(os.path.realpath(root) + os.sep):
         return JSONResponse({"erreur": "fichier inaccessible"}, status_code=404)
     return FileResponse(chemin)
-
-
-@app.get("/recherche")
-def recherche(request: Request, q: str = "", genre: str = "", annee: str = "", format: str = ""):
-    c = db.connect()
-    where, args = ["1=1"], []
-    if q:
-        where.append("(t.titre LIKE ? OR a.titre LIKE ? OR ar.nom LIKE ?)")
-        args += [f"%{_q(q)}%"] * 3
-    if genre:
-        where.append("a.genre = ?")
-        args.append(genre)
-    if annee:
-        where.append("(a.annee = ? OR t.annee = ?)")
-        args += [annee, annee]
-    if format:
-        where.append("t.format = ?")
-        args.append(format)
-    sql = f"""
-        SELECT t.id AS tid, t.titre, t.duree_ms, t.format, t.sample_rate, t.bit_depth,
-               t.dsd_rate, t.statut, a.id AS aid, a.titre AS album_titre, a.annee AS album_annee,
-               ar.id AS arid, ar.nom AS artiste
-        FROM tracks t JOIN albums a ON a.id=t.album_id JOIN artists ar ON ar.id=a.artist_id
-        WHERE {' AND '.join(where)}
-        ORDER BY ar.nom, a.annee, a.titre, t.num_piste
-        LIMIT 500"""
-    rows = c.execute(sql, args).fetchall()
-    genres = [r[0] for r in c.execute(
-        "SELECT DISTINCT genre FROM albums WHERE genre IS NOT NULL AND genre != '' ORDER BY genre").fetchall()]
-    formats = [r[0] for r in c.execute(
-        "SELECT DISTINCT format FROM tracks ORDER BY format").fetchall()]
-    c.close()
-    return templates.TemplateResponse(request, "recherche.html", _ctx(request, rows=rows, q=q, genre=genre, annee=annee,
-                               format=format, genres=genres, formats=formats))
 
 
 @app.get("/litiges")
@@ -404,7 +518,22 @@ def page_litige_resoudre(issue_id: int, action: str = Form(...), cible: str = Fo
 def page_corbeille_purge(confirme: str = Form("")):
     r = doublons.purger_corbeille(confirme in ("true", "1", "on"))
     msg = r.get("message") if r.get("ok") else f"Purge refusée : {r.get('erreur')}"
-    return RedirectResponse("/litiges?msg=" + quote(msg), status_code=303)
+    return RedirectResponse("/corbeille?msg=" + quote(msg), status_code=303)
+
+
+@app.get("/corbeille")
+def page_corbeille(request: Request, msg: str = ""):
+    """Vue corbeille (D11) : liste des fichiers de Music/_corbeille/ + purge.
+
+    La purge reste refusée tant qu'un litige est ouvert (règle inchangée).
+    """
+    c = db.connect()
+    ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
+    c.close()
+    d = doublons.corbeille_donnees()
+    return templates.TemplateResponse(request, "corbeille.html", _ctx(
+        request, msg=msg, n_fichiers=d["n_fichiers"], taille=d["taille"],
+        fichiers=d["fichiers"], ouverts=ouverts))
 
 
 # --- API JSON (spec doc 02 §8) ---
@@ -425,6 +554,11 @@ def api_doublons_analyzer():
 @app.post("/api/doublons/measure")
 def api_doublons_measure(track_ids: list = Form([])):
     return doublons.lancer_mesure(track_ids)
+
+
+@app.post("/api/doublons/dr")
+def api_doublons_dr():
+    return doublons.lancer_dr()
 
 
 @app.post("/api/corbeille/purge")
@@ -500,6 +634,16 @@ def indexation_scan(request: Request, mode: str = Form("rapide")):
     return RedirectResponse(
         f"/indexation?msg={quote(f'Scan {label} lancé en arrière-plan — actualisation automatique de la page.')}",
         status_code=303)
+
+
+@app.post("/indexation/dr")
+def indexation_dr(request: Request):
+    """Job DR global : mesure LRA/LUFS de toutes les pistes non mesurées."""
+    r = doublons.lancer_dr()
+    msg = (f"Mesure DR lancée ({r['total']} pistes) — job de fond, plusieurs heures "
+           f"possibles, reprend là où il s'est arrêté" if r.get("ok")
+           else f"Annulée : {r.get('erreur')}")
+    return RedirectResponse(f"/indexation?msg={quote(msg)}", status_code=303)
 
 
 @app.get("/albums/{album_id}/editer")

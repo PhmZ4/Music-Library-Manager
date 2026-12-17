@@ -28,6 +28,10 @@
     <input type="hidden" name="mode" value="complet">
     <button type="submit" {% if jobs_actifs %}disabled{% endif %}>Scan complet</button>
     <span class="muet"> re-lit les tags de tous les fichiers — à réserver aux grosses opérations faites en dehors de l'application</span>
+  </form><br><br>
+  <form method="post" action="/indexation/dr">
+    <button type="submit" {% if jobs_actifs %}disabled{% endif %}>Mesurer le DR (LRA/LUFS)</button>
+    <span class="muet"> mesure le dynamic range de toutes les pistes non mesurées — job de fond de plusieurs heures pour toute la bibliothèque, reprend là où il s'est arrêté en cas d'interruption</span>
   </form>
 </div>
 
@@ -53,5 +57,24 @@
 </table>
 {% else %}
 <p class="muet">Aucun scan lancé pour l'instant.</p>
+{% endif %}
+
+<h2>Historique des mesures DR</h2>
+{% set mesures = jobs | selectattr('type', 'equalto', 'dr') | list %}
+{% if mesures %}
+<table>
+  <tr><th>Statut</th><th>Progression</th><th>Détail</th><th>Démarré</th><th>Terminé</th></tr>
+  {% for j in mesures %}
+  <tr>
+    <td>{{ j.statut }}</td>
+    <td>{{ j.fait }}/{{ j.total }}</td>
+    <td class="chemin">{{ j.detail }}</td>
+    <td>{{ j.cree_le }}</td>
+    <td>{{ j.fini_le or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muet">Aucune mesure DR lancée pour l'instant.</p>
 {% endif %}
 {% endblock %}

@@ -13,6 +13,7 @@
       <tr><td>Genre</td><td>{{ a.genre or "—" }}</td></tr>
       <tr><td>Pistes</td><td>{{ a.n_pistes }}</td></tr>
       <tr><td>Durée</td><td>{{ a.duree_totale | duree_album }}</td></tr>
+      <tr><td>DR moyen</td><td>{% if dr %}<span class="dr">{{ dr[0] | db }} dB</span> <small class="muet">{{ dr[1] }}/{{ a.n_pistes }} pistes mesurées</small>{% else %}— <small class="muet">(pas encore mesuré — job « DR », menu Indexation)</small>{% endif %}</td></tr>
       <tr><td>Statut</td><td><span class="badge b-{{ a.statut }}">{{ a.statut }}</span></td></tr>
       {% if a.mbid %}<tr><td>MBID</td><td class="muet">{{ a.mbid }}</td></tr>{% endif %}
     </table>

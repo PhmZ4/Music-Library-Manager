@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Catalogue — MLM{% endblock %}
+{% block content %}
+{#- Cliquer sur un tri actif inverse le sens ; un tri inactif reprend le sens
+    par défaut (DR : décroissant, les non mesurés en bas). -#}
+{% macro lien_tri(cle, label) -%}
+  {%- if tri == cle -%}
+    {%- set s = "1" if sens == "0" else "0" -%}
+  {%- else -%}
+    {%- set s = "0" if cle == "dr" else "1" -%}
+  {%- endif -%}
+  <a class="{% if tri == cle %}on{% endif %}{% if cle == 'dr' %} nouveau{% endif %}"
+     href="/catalogue?tab=albums&tri={{ cle }}&sens={{ s }}{% if filtres %}&{{ filtres }}{% endif %}">{{ label }}{% if tri == cle %}{{ " ↓" if sens == "0" else " ↑" }}{% endif %}</a>
+{%- endmacro %}
+<h1>Catalogue</h1>
+<p class="sous-titre">{{ stats.albums | intcomma }} albums · {{ stats.artistes | intcomma }} artistes · {{ stats.pistes | intcomma }} pistes</p>
+
+{# Barre de recherche unifiée (remplace Artistes + Recherche) #}
+<div class="barre">
+  <form method="get" action="/catalogue">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="text" name="q" value="{{ q }}" placeholder="Rechercher un titre, un artiste, un album…" style="flex:1 1 240px">
+    <select name="genre">
+      <option value="">Genre : tous</option>
+      {% for g in genres %}<option value="{{ g }}" {% if g == genre %}selected{% endif %}>{{ g }}</option>{% endfor %}
+    </select>
+    {% if tab != "artistes" %}
+    <select name="annee">
+      <option value="">Année : toutes</option>
+      {% for y in annees %}<option value="{{ y }}" {% if y == annee %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    {% if tab == "pistes" %}
+    <select name="format">
+      <option value="">Format : tous</option>
+      {% for f in formats %}<option value="{{ f }}" {% if f == format %}selected{% endif %}>{{ f }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button type="submit">Chercher</button>
+    <a class="btn-fantome" href="/catalogue?tab={{ tab }}">Réinitialiser</a>
+  </form>
+</div>
+
+{# Onglets + tri #}
+<div class="ligne-outils">
+  <div class="onglets">
+    <a class="onglet{% if tab == 'albums' %} actif{% endif %}" href="/catalogue?tab=albums{% if filtres %}&{{ filtres }}{% endif %}">Albums</a>
+    <a class="onglet{% if tab == 'artistes' %} actif{% endif %}" href="/catalogue?tab=artistes{% if filtres %}&{{ filtres }}{% endif %}">Artistes</a>
+    <a class="onglet{% if tab == 'pistes' %} actif{% endif %}" href="/catalogue?tab=pistes{% if filtres %}&{{ filtres }}{% endif %}">Pistes</a>
+  </div>
+  {% if tab == "albums" %}
+  <div class="trier">
+    <span>Trier par</span>
+    {{ lien_tri("titre", "Titre") }}
+    {{ lien_tri("artiste", "Artiste") }}
+    {{ lien_tri("annee", "Année") }}
+    {{ lien_tri("dr", "DR moyen") }}
+    {{ lien_tri("statut", "Statut") }}
+  </div>
+  {% endif %}
+</div>
+
+{% if tab == "albums" %}
+{% if tri == "dr" or dr_vus %}
+<p class="pill-note">DR moyen = LRA moyenne des pistes mesurées de l'album (job « DR », menu Indexation). Les albums « — » ne sont pas encore mesurés — triés par DR, ils restent en bas.</p>
+{% endif %}
+<section>
+  <div class="grille">
+  {% for a in rows %}
+  <div class="carton">
+    <a class="c-lien" href="/albums/{{ a.id }}">
+      {% if a.img_id %}
+      <img class="c-pochette" src="/pochettes/{{ a.img_id }}" alt="" loading="lazy">
+      {% else %}
+      <div class="pochette-tile tile-{{ loop.index0 % 6 }}">{{ (a.titre[:1] or '?') | upper }}</div>
+      {% endif %}
+      <div class="c-corps">
+        <div class="c-titre">{{ a.titre }}</div>
+        <div class="c-artiste">{{ a.artiste or "—" }}</div>
+        <div class="c-meta">{{ a.n_pistes }} pistes · {{ a.annee or "—" }}{% if a.genre %} · {{ a.genre }}{% endif %}</div>
+        <div class="c-badges">
+          <span class="badge b-{{ a.statut }}">{{ a.statut }}</span>
+          {% if a.dr is not none %}<span class="dr">{{ a.dr | db }} dB</span>
+          {% else %}<span class="dr vide">DR —</span>{% endif %}
+        </div>
+      </div>
+    </a>
+  </div>
+  {% else %}
+  <p class="muet" style="grid-column:1/-1;padding:20px 4px">Aucun album ne correspond.</p>
+  {% endfor %}
+  </div>
+  <div class="foot-note">
+    <span>{{ total_albums | intcomma }} album(s) — page {{ page }}/{{ n_pages }}</span>
+    <span class="pager">
+      {% if page > 1 %}
+      <a class="pg" href="/catalogue?tab=albums&tri={{ tri }}&sens={{ sens }}&page={{ page - 1 }}{% if filtres %}&{{ filtres }}{% endif %}">← Précédent</a>
+      {% else %}<span class="pg off">← Précédent</span>{% endif %}
+      {% if page < n_pages %}
+      <a class="pg" href="/catalogue?tab=albums&tri={{ tri }}&sens={{ sens }}&page={{ page + 1 }}{% if filtres %}&{{ filtres }}{% endif %}">Suivant →</a>
+      {% else %}<span class="pg off">Suivant →</span>{% endif %}
+    </span>
+  </div>
+</section>
+
+{% elif tab == "artistes" %}
+<ul class="alpha">
+  <li><a href="#" onclick="mlmAlpha(null);return false">Tous</a></li>
+  {% for ini, id in initiales %}<li><a href="#" onclick="mlmAlpha('{{ ini }}');return false">{{ ini }}</a></li>{% endfor %}
+</ul>
+<table id="table-artistes">
+{% for r in rows %}
+<tr data-init="{{ (r.nom[:1] or '#') | upper }}">
+  <td><a href="/artistes/{{ r.id }}">{{ r.nom }}</a>{% if r.n_alias %} <small class="muet">+{{ r.n_alias }} alias</small>{% endif %}</td>
+  <td class="num">{{ r.n_albums }}</td>
+</tr>
+{% endfor %}
+</table>
+<script>
+// Filtrage des lignes par initiale (même mécanisme que l'ancienne page Artistes).
+function mlmAlpha(init) {
+  document.querySelectorAll('#table-artistes tr').forEach(function (tr) {
+    tr.style.display = (!init || tr.dataset.init === init) ? '' : 'none';
+  });
+}
+</script>
+<p class="muet">{{ rows | length }} artistes affichés.</p>
+
+{% else %}
+{# Onglet Pistes (ancienne recherche) + colonne DR #}
+<table>
+<thead><tr><th>Artiste</th><th>Album</th><th>Titre</th><th>Format</th><th>DR</th><th class="num">Durée</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td><a href="/artistes/{{ r.arid }}">{{ r.artiste }}</a></td>
+  <td><a href="/albums/{{ r.aid }}">{{ r.album_titre }}</a> <small class="muet">{{ r.album_annee or "" }}</small></td>
+  <td>{{ r.titre or "(sans titre)" }}</td>
+  <td class="muet">{{ r.format | format_audio(r.sample_rate, r.bit_depth, r.dsd_rate) }}</td>
+  <td>{% if r.lra is not none %}<span class="dr">{{ r.lra | db }} dB</span>{% else %}<span class="muet">—</span>{% endif %}</td>
+  <td class="num">{{ r.duree_ms | duree }}</td>
+</tr>
+{% else %}
+<tr><td colspan="6" class="muet">Aucun résultat.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p class="muet">{{ rows | length }} résultat(s) (plafond 500) — colonne « DR » = LRA de la piste.</p>
+{% endif %}
+{% endblock %}
