@@ -252,6 +252,83 @@ def _job_mesure_exec(job_id: int, track_ids: list):
 
 
 # ----------------------------------------------------------------------
+# Job DR global (LRA/LUFS de toutes les pistes)
+# ----------------------------------------------------------------------
+
+def lancer_dr() -> dict:
+    """Mesure le DR (LRA/LUFS) de toutes les pistes non mesurées (lra NULL).
+
+    Même mécanique que le job de hash (vague 5) : une seule connexion,
+    commit par piste — le verrou d'écriture est détenu quelques millisecondes,
+    les pages Catalogue/Litiges restent utilisables pendant la mesure.
+    Reprenable : seules les pistes sans lra sont traitées, un redémarrage
+    (job passé en 'echec' au boot) ne fait que relancer ce qui reste.
+    """
+    if jobs_actifs("dr"):
+        return {"ok": False, "erreur": "un job de DR est déjà en cours"}
+    c = db.connect()
+    total = c.execute(
+        "SELECT count(*) FROM tracks WHERE lra IS NULL AND statut != 'manquant'"
+    ).fetchone()[0]
+    c.close()
+    if total == 0:
+        return {"ok": False, "erreur": "toutes les pistes sont déjà mesurées"}
+    c = db.connect()
+    job_id = _job_ins(c, "dr", total)
+    c.close()
+    logs.get("job").info("job dr %d démarré : %d piste(s) à mesurer", job_id, total)
+    threading.Thread(target=_job_dr, args=(job_id,), daemon=True).start()
+    return {"ok": True, "job": job_id, "total": total}
+
+
+def _job_dr(job_id: int):
+    """Wrapper (vague 1, P1.2) : idem _job_hash — jamais de job 'en_cours'
+    bloqué pour toujours."""
+    try:
+        _job_dr_exec(job_id)
+    except Exception as e:
+        _log(f"job dr {job_id} : ERREUR INATTENDUE {e}")
+        try:
+            _job_fin(job_id, "echec", f"erreur inattendue : {str(e)[:200]}")
+        except Exception:
+            pass
+
+
+def _job_dr_exec(job_id: int):
+    """Même pattern que _job_hash_exec (vague 5) : une seule connexion +
+    commit par piste. Une mesure qui échoue (fichier illisible, ffmpeg) passe
+    à la suite sans bloquer le job."""
+    fait = 0
+    n_err = 0
+    c = db.connect()
+    try:
+        rows = c.execute(
+            "SELECT id, chemin FROM tracks WHERE lra IS NULL AND statut != 'manquant'"
+        ).fetchall()
+        total = len(rows)
+        for r in rows:
+            fait += 1
+            chemin_c = db.container_path(r["chemin"])
+            try:
+                lra, lufs = mesurer(chemin_c)
+                c.execute("UPDATE tracks SET lra=?, lufs=? WHERE id=?",
+                          (lra, lufs, r["id"]))
+            except Exception as e:
+                n_err += 1
+                _log(f"dr piste {r['id']} ({r['chemin']}) : {e}")
+            c.commit()  # verrou libéré en millisecondes
+            if fait % 25 == 0 or fait == total:
+                c.execute("UPDATE jobs SET fait=?, detail=? WHERE id=?",
+                          (fait, r["chemin"], job_id))
+                c.commit()
+    finally:
+        c.close()
+    detail = f"{fait} piste(s) traitée(s)" + (f", {n_err} échec(s)" if n_err else "")
+    _job_fin(job_id, "terminee", detail)
+    _log(f"job dr {job_id} terminé : {detail}")
+
+
+# ----------------------------------------------------------------------
 # Analyse : doublons + orphelins → issues (F7 → F10)
 # ----------------------------------------------------------------------
 
@@ -463,6 +540,8 @@ def analyser(c) -> dict:
 # Vague 2 P3.5 : rglob + stat sur un volume USB, mis en cache 1 minute —
 # corbeille_stats() était appelée à chaque visite de /litiges et par
 # /api/doublons/etats (2-10 s par visite avec beaucoup de fichiers).
+# Le cache porte désormais la liste complète (chemin + taille), réutilisée
+# par la vue /corbeille.
 TTL_CORBEILLE_S = 60
 _corbeille_cache = {"ts": 0.0, "valeur": None}
 
@@ -472,28 +551,41 @@ def invalider_corbeille():
     _corbeille_cache["valeur"] = None
 
 
-def corbeille_stats() -> dict:
+def corbeille_donnees() -> dict:
+    """Liste des fichiers de la corbeille (chemin relatif + taille),
+    stat agrégées — mise en cache 1 minute (P3.5)."""
     now = time.time()
     if (_corbeille_cache["valeur"] is not None
             and now - _corbeille_cache["ts"] < TTL_CORBEILLE_S):
         return _corbeille_cache["valeur"]
     prefix = db.music_host_prefix()
     racine = Path(db.container_path(f"{prefix}/{CORBEILLE}"))
-    if not racine.is_dir():
-        stats = {"n_fichiers": 0, "taille": 0}
-    else:
-        n, taille = 0, 0
+    fichiers = []
+    if racine.is_dir():
         for p in racine.rglob("*"):
             if p.is_file():
-                n += 1
                 try:
-                    taille += p.stat().st_size
+                    st = p.stat()
                 except OSError:
-                    pass
-        stats = {"n_fichiers": n, "taille": taille}
+                    continue
+                fichiers.append({
+                    "rel": str(p.relative_to(racine)).replace(os.sep, "/"),
+                    "taille": st.st_size,
+                })
+    fichiers.sort(key=lambda f: f["rel"])
+    donnees = {
+        "fichiers": fichiers,
+        "n_fichiers": len(fichiers),
+        "taille": sum(f["taille"] for f in fichiers),
+    }
     _corbeille_cache["ts"] = now
-    _corbeille_cache["valeur"] = stats
-    return stats
+    _corbeille_cache["valeur"] = donnees
+    return donnees
+
+
+def corbeille_stats() -> dict:
+    d = corbeille_donnees()
+    return {"n_fichiers": d["n_fichiers"], "taille": d["taille"]}
 
 
 def _vers_corbeille(chemin_host: str) -> str:

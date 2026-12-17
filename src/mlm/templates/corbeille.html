@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Corbeille — MLM{% endblock %}
+{% block content %}
+<h1>Corbeille</h1>
+{% if msg %}<div class="encart ok">{{ msg }}</div>{% endif %}
+
+<div class="cartes">
+  <div class="carte"><span class="grand{% if n_fichiers %} alerte{% endif %}">{{ n_fichiers | intcomma }}</span><span class="muet">fichier(s)</span></div>
+  <div class="carte"><span class="grand">{{ taille | taille }}</span><span class="muet">espace occupé</span></div>
+</div>
+
+<p class="pill-note">Les fichiers « supprimés » depuis l'application atterrissent ici — l'application ne les efface jamais du disque d'elle-même (D11). La purge est définitive et refusée tant qu'un litige est ouvert.</p>
+
+{% if ouverts %}
+<div class="encart ko">{{ ouverts }} litige(s) ouvert(s) — la purge est bloquée jusqu'à leur résolution (menu Litiges).</div>
+{% endif %}
+
+{% if n_fichiers %}
+<table>
+<thead><tr><th>Chemin (Music/_corbeille/…)</th><th class="num">Taille</th></tr></thead>
+<tbody>
+{% for f in fichiers %}
+<tr><td class="chemin">{{ f.rel }}</td><td class="num muet">{{ f.taille | taille }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p class="muet">{{ n_fichiers | intcomma }} fichier(s) au total.</p>
+<form method="post" action="/corbeille/purge"
+      onsubmit="return confirm('Supprimer définitivement {{ n_fichiers }} fichier(s) de la corbeille ?\nCette action est irréversible.')">
+  <input type="hidden" name="confirme" value="true">
+  <button type="submit" {% if ouverts %}disabled{% endif %}>Vider la corbeille</button>
+  <span class="muet"> — suppression définitive des fichiers du disque</span>
+</form>
+{% else %}
+<p class="muet">La corbeille est vide.</p>
+{% endif %}
+{% endblock %}
