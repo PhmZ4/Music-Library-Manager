@@ -155,6 +155,11 @@ def _migrations(c):
     # sur hash ; vues litiges ; journal). Idempotent, coût nul au calme.
     c.execute("CREATE INDEX IF NOT EXISTS idx_tracks_hash ON tracks (hash)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_tracks_statut ON tracks (statut)")
+    # Vague 6 bis : les vues par album (page Album, DR moyen du Catalogue,
+    # recalculs de n_pistes) filtrent par album_id — sans index, chaque
+    # sous-requête balayait la table entière (28 k lignes) : le tri « DR moyen »
+    # du Catalogue demandait ~2400 sous-requêtes par page.
+    c.execute("CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks (album_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_issues_statut_type ON issues (statut, type)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_issues_album ON issues (album_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_tag_writes_quand ON tag_writes (quand)")

@@ -269,6 +269,11 @@ def catalogue(request: Request, tab: str = "albums", q: str = "", genre: str = "
               page: int = 1):
     """Vue unifiée du catalogue : Albums (grille + tri DR), Artistes (A-Z),
     Pistes (recherche). Remplace /artistes et /recherche (redirections)."""
+    # Le filtre format ne s'applique qu'à l'onglet Pistes (un album peut
+    # mélanger les formats) : on l'ignore sur les autres onglets pour ne pas
+    # laisser un filtre « actif » dans l'URL sans effet.
+    if tab != "pistes":
+        format = ""
     c = db.connect()
     stats = {
         "pistes": c.execute("SELECT count(*) FROM tracks").fetchone()[0],

@@ -13,8 +13,9 @@
 </div>
 
 {% if jobs_actifs %}
+{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)'} %}
 <div class="encart ok">
-  {% for j in jobs_actifs %}Job {{ j.type }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
+  {% for j in jobs_actifs %}Job {{ lib_jobs.get(j.type, j.type) }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
 </div>
 {% endif %}
 
@@ -60,7 +61,7 @@
 {% endif %}
 
 <h2>Historique des mesures DR</h2>
-{% set mesures = jobs | selectattr('type', 'equalto', 'dr') | list %}
+{% set mesures = jobs | selectattr('type', 'in', ['dr', 'mesure']) | list %}
 {% if mesures %}
 <table>
   <tr><th>Statut</th><th>Progression</th><th>Détail</th><th>Démarré</th><th>Terminé</th></tr>
@@ -68,7 +69,7 @@
   <tr>
     <td>{{ j.statut }}</td>
     <td>{{ j.fait }}/{{ j.total }}</td>
-    <td class="chemin">{{ j.detail }}</td>
+    <td class="chemin">{% if j.type == 'mesure' %}litige : {% endif %}{{ j.detail }}</td>
     <td>{{ j.cree_le }}</td>
     <td>{{ j.fini_le or "—" }}</td>
   </tr>

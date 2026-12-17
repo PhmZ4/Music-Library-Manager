@@ -24,15 +24,16 @@
 </form>
 
 {% if jobs_actifs %}
+{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)'} %}
 <div class="encart ok">
-  {% for j in jobs_actifs %}Job {{ j.type }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
+  {% for j in jobs_actifs %}Job {{ lib_jobs.get(j.type, j.type) }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
 </div>
 {% endif %}
 
 <h2>Analyse (F7)</h2>
 <p class="muet">Dernière analyse : {{ rapport.hash_identiques }} doublon(s) exact(s) · {{ rapport.formats_mixtes }} titre(s) dupliqué(s) dans un même album · {{ rapport.images_orphelines }} image(s) orpheline(s) · {{ rapport.albums_sans_image }} album(s) sans image · {{ rapport.fichiers_manquants }} fichier(s) manquant(s).</p>
 <form class="actions" method="post" action="/doublons/hash">
-  <button type="submit" class="petit">Lancer le hash des pistes (détecte les doublons exacts)</button>
+  <button type="submit" class="petit" {% if jobs_actifs %}disabled title="un job est déjà en cours"{% endif %}>Lancer le hash des pistes (détecte les doublons exacts)</button>
 </form>
 
 {% for i in rows %}
@@ -58,7 +59,7 @@
   </table>
   {% if i.statut == 'ouvert' %}
   <div class="actions actions-doublon">
-    <form class="inline" method="post" action="/litiges/{{ i.id }}/mesurer"><button type="submit" class="petit annuler">Mesurer le Dynamic Range</button></form>
+    <form class="inline" method="post" action="/litiges/{{ i.id }}/mesurer"><button type="submit" class="petit annuler" {% if jobs_actifs %}disabled title="un job est déjà en cours"{% endif %}>Mesurer le Dynamic Range</button></form>
     <form class="inline" method="post" action="/litiges/{{ i.id }}/resoudre">
       <input type="hidden" name="action" value="conserver_a"><input type="hidden" name="cible" value="a">
       <button type="submit" class="petit" title="B passe en corbeille">Conserver A</button>
