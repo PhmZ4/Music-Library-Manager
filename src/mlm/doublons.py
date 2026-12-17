@@ -247,6 +247,7 @@ def _job_mesure_exec(job_id: int, track_ids: list):
         except Exception as e:
             _log(f"mesure piste {r['id']} ({r['chemin']}) : {e}")
             _job_progress(job_id, fait, f"échec : {r['chemin']} — {str(e)[:120]}")
+    invalider_rapport()  # les fiches de litiges affichent les LRA
     _job_fin(job_id, "terminee", f"{fait} piste(s) mesurée(s)")
     _log(f"job mesure {job_id} terminé : {fait} pistes")
 
@@ -323,6 +324,7 @@ def _job_dr_exec(job_id: int):
                 c.commit()
     finally:
         c.close()
+    invalider_rapport()  # les fiches de litiges affichent les LRA
     detail = f"{fait} piste(s) traitée(s)" + (f", {n_err} échec(s)" if n_err else "")
     _job_fin(job_id, "terminee", detail)
     _log(f"job dr {job_id} terminé : {detail}")
