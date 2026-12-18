@@ -183,8 +183,12 @@ def mesurer(chemin_conteneur: str):
     """Renvoie (lra, lufs) ou lève une exception si la mesure échoue."""
     cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", chemin_conteneur,
            "-af", "ebur128=framelog=verbose", "-f", "null", "-"]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_FFMPEG)
-    out = p.stderr
+    p = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT_FFMPEG)
+    # errors="replace" : certains tags ne sont pas en UTF-8 (latin-1) et la
+    # sortie ffmpeg levait UnicodeDecodeError avant le parsing (correction
+    # 6-ter : piste Brigitte « A bouche que veux-tu », échec unique du job
+    # DR du 18/12).
+    out = p.stderr.decode("utf-8", errors="replace")
     i_m = re.search(r"I:\s+(-?[\d.]+)\s+LUFS", out)
     lra_m = re.search(r"LRA:\s+([\d.]+)\s+LU", out)
     if not i_m:
