@@ -769,26 +769,34 @@ def _resoudre_impl(issue_id: int, action: str, cible: str = "a") -> dict:
     return {"ok": True, "action": action, "actions_disques": actions_disques}
 
 
-def purger_corbeille(confirme: bool) -> dict:
-    """Purge réelle du disque — refusé (409) tant qu'un litige est ouvert (D11).
+def purger_corbeille(confirme: bool, force: bool = False) -> dict:
+    """Purge réelle du disque.
 
+    D11 : refusé (409) tant qu'un litige est ouvert — SAUF purge forcée
+    (vague 7, à la demande de l'utilisateur) : les fichiers de la corbeille
+    ne sont plus référencés par le catalogue, donc la purge n'affecte pas
+    la résolution des litiges ouverts ; c'est un choix assumé de
+    l'utilisateur (confirmation obligatoire dans tous les cas).
     Vague 2 P3.1/P3.5 : invalide les caches après purge.
     """
-    r = _purger_corbeille_impl(confirme)
+    r = _purger_corbeille_impl(confirme, force)
     invalider_rapport()
     invalider_corbeille()
     return r
 
 
-def _purger_corbeille_impl(confirme: bool) -> dict:
+def _purger_corbeille_impl(confirme: bool, force: bool = False) -> dict:
     c = db.connect()
     ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
     c.close()
-    if ouverts:
+    if ouverts and not force:
         return {"ok": False, "code": 409,
                 "erreur": f"{ouverts} litige(s) ouvert(s) — résolvez-les d'abord (D11)"}
     if not confirme:
         return {"ok": False, "code": 400, "erreur": "confirmation obligatoire"}
+    if ouverts and force:
+        _log(f"purge FORCÉE avec {ouverts} litige(s) encore ouvert(s) "
+             f"(choix utilisateur, vague 7)")
     prefix = db.music_host_prefix()
     racine = Path(db.container_path(f"{prefix}/{CORBEILLE}"))
     if not racine.is_dir():

@@ -8,9 +8,14 @@
 
 <div class="cartes">
   <div class="carte"><span class="grand {% if ouverts %}alerte{% endif %}">{{ ouverts }}</span><span class="muet">litiges ouverts</span></div>
+  <div class="carte"><span class="grand">{{ resolus }}</span><span class="muet">litiges résolus</span></div>
   {% for t, n in par_type %}<div class="carte"><span class="grand">{{ n }}</span><span class="muet">{{ t }}</span></div>{% endfor %}
   <div class="carte"><span class="grand">{{ corbeille.n_fichiers }}</span><span class="muet">fichiers en corbeille ({{ (corbeille.taille / 1073741824) | round(2) }} Go)</span></div>
 </div>
+
+{% if par_action %}
+<p class="muet">Déjà traité : {% for a, n in par_action %}<a href="/litiges?statut=resolu">{{ n }}</a> × {{ a }}{% if not loop.last %} · {% endif %}{% endfor %} — <a href="/litiges?statut=resolu">voir les résolutions</a>.</p>
+{% endif %}
 
 <form method="get" class="filtre">
   <select name="type"><option value="">tous les types</option>{% for t in types %}<option value="{{ t }}" {% if t == type %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
@@ -24,7 +29,7 @@
 </form>
 
 {% if jobs_actifs %}
-{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)'} %}
+{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)', 'cue': 'éclatement cue sheets'} %}
 <div class="encart ok">
   {% for j in jobs_actifs %}Job {{ lib_jobs.get(j.type, j.type) }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
 </div>
@@ -117,12 +122,19 @@
 
 <section class="corbeille-section">
   <h2>Purge de la corbeille</h2>
-  <p class="muet">{{ corbeille.n_fichiers }} fichier(s) dans <span class="chemin">Music/_corbeille/</span> ({{ (corbeille.taille / 1073741824) | round(2) }} Go). D11 : la purge n'est possible que quand aucun litige n'est ouvert.</p>
+  <p class="muet">{{ corbeille.n_fichiers }} fichier(s) dans <span class="chemin">Music/_corbeille/</span> ({{ (corbeille.taille / 1073741824) | round(2) }} Go). D11 : la purge est normalement possible quand aucun litige n'est ouvert ; la purge forcée reste disponible (les fichiers de la corbeille ne sont plus référencés par le catalogue).</p>
   {% if ouverts > 0 %}
-  <p><button class="petit" disabled>Purger la corbeille</button> <span class="muet">— {{ ouverts }} litige(s) ouvert(s), résolvez-les d'abord</span></p>
+  <form class="inline" method="post" action="/corbeille/purge"
+        onsubmit="return confirm('Attention : {{ ouverts }} litige(s) sont encore ouverts.\nSupprimer quand même définitivement les fichiers de la corbeille ?\nCette action est irréversible.')">
+    <label class="case"><input type="checkbox" name="confirme" value="true" required> Je confirme la suppression définitive malgré les litiges ouverts</label>
+    <input type="hidden" name="force" value="true">
+    <button type="submit" class="petit annuler">Purger la corbeille quand même ({{ ouverts }} litige(s) ouvert(s))</button>
+  </form>
+  <p class="muet">Voir aussi la <a href="/corbeille">page Corbeille</a> pour la liste complète des fichiers.</p>
   {% else %}
-  <form class="inline" method="post" action="/corbeille/purge">
-    <label class="case"><input type="checkbox" name="confirme" value="1" required> Je confirme la suppression définitive des fichiers de la corbeille</label>
+  <form class="inline" method="post" action="/corbeille/purge"
+        onsubmit="return confirm('Supprimer définitivement les fichiers de la corbeille ?\nCette action est irréversible.')">
+    <label class="case"><input type="checkbox" name="confirme" value="true" required> Je confirme la suppression définitive des fichiers de la corbeille</label>
     <button type="submit" class="petit">Purger la corbeille</button>
   </form>
   {% endif %}
