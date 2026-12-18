@@ -204,12 +204,18 @@ def _executer(job_id: int, force: bool) -> dict:
                 stats["relues"] += 1
                 # Mise à jour sur place (même id). L'état calculé (hash, lra,
                 # lufs) n'est réinitialisé que si le fichier a effectivement
-                # changé (mtime ou taille différents, ou inconnus en base) :
-                # un scan complet relit les tags de toutes les pistes, sans
-                # pour cela détruire les hashes des fichiers intacts (T6).
-                meme_fichier = (
-                    row["mtime"] is not None and row["taille"] is not None
-                    and row["mtime"] == mtime and row["taille"] == taille)
+                # changé (mtime ou taille différents d'une ligne connue en
+                # base). Sans ligne connue — premier scan depuis l'ajout des
+                # colonnes — on ne peut pas prouver un changement : on
+                # conserve l'état calculé et on enregistre la ligne (T6,
+                # correction 6-ter : le 18/12, l'absence de ligne connue
+                # faisait effacer 28 016 hashes + les LRA au premier scan
+                # post-vague 5).
+                if row["mtime"] is None or row["taille"] is None:
+                    meme_fichier = True
+                else:
+                    meme_fichier = (
+                        row["mtime"] == mtime and row["taille"] == taille)
                 c.execute(
                     "UPDATE tracks SET titre=?, num_piste=?, num_disque=?, annee=?,"
                     " genre=?, compositeur=?, duree_ms=?, format=?, sample_rate=?,"
