@@ -13,7 +13,7 @@
 </div>
 
 {% if jobs_actifs %}
-{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)'} %}
+{% set lib_jobs = {'scan': 'scan', 'hash': 'hash', 'mesure': 'mesure DR (litige)', 'dr': 'mesure DR (bibliothèque)', 'cue': 'éclatement cue sheets'} %}
 <div class="encart ok">
   {% for j in jobs_actifs %}Job {{ lib_jobs.get(j.type, j.type) }} en cours : {{ j.fait }}/{{ j.total }}{% if j.detail %} — <span class="chemin">{{ j.detail }}</span>{% endif %}<br>{% endfor %}
 </div>
@@ -35,6 +35,39 @@
     <span class="muet"> mesure le dynamic range de toutes les pistes non mesurées — job de fond de plusieurs heures pour toute la bibliothèque, reprend là où il s'est arrêté en cas d'interruption</span>
   </form>
 </div>
+
+<h2>Albums mono-fichier avec cue sheet (vague 7)</h2>
+{% if cues_eclatables %}
+<p class="muet">{{ cues_eclatables | length }} album(s) stocké(s) en un seul fichier FLAC avec cue sheet — l'éclatement coupe le fichier en pistes unitaires, écrit les métadonnées (titre, artiste, n° de piste…), puis déplace le fichier source, le cue et le log en corbeille (récupérables tant que la corbeille n'est pas purgée). Job de fond de plusieurs heures, reprenable en cas d'interruption ; un scan rapide indexe les nouvelles pistes à la fin.</p>
+<form class="inline" method="post" action="/indexation/cues">
+  <button type="submit" {% if jobs_actifs %}disabled title="un job est déjà en cours"{% endif %}>Éclater les {{ cues_eclatables | length }} albums</button>
+</form>
+<table>
+  <tr><th>Album</th><th>Artiste</th><th>Année</th><th class="num">Pistes</th><th class="num">Taille source</th></tr>
+  {% for a in cues_eclatables %}
+  <tr>
+    <td class="chemin">{{ a.dossier }}</td>
+    <td>{{ a.artiste or "—" }}</td>
+    <td>{{ a.annee or "—" }}</td>
+    <td class="num">{{ a.n_pistes }}</td>
+    <td class="num muet">{{ a.taille | taille }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muet">Aucun album mono-fichier avec cue sheet détecté.</p>
+{% endif %}
+{% if cues_ignores %}
+<details>
+  <summary class="muet">{{ cues_ignores | length }} dossier(s) avec cue sheet ignoré(s) — cas non standard</summary>
+  <table>
+    <tr><th>Dossier</th><th>Motif</th></tr>
+    {% for a in cues_ignores %}
+    <tr><td class="chemin">{{ a.dossier }}</td><td class="muet">{{ a.motif }}</td></tr>
+    {% endfor %}
+  </table>
+</details>
+{% endif %}
 
 <p class="muet">
   Dernier scan rapide : <strong>{{ derniere_rapide or "jamais" }}</strong> ·
@@ -77,5 +110,24 @@
 </table>
 {% else %}
 <p class="muet">Aucune mesure DR lancée pour l'instant.</p>
+{% endif %}
+
+<h2>Historique des éclatements</h2>
+{% set cues_jobs = jobs | selectattr('type', 'equalto', 'cue') | list %}
+{% if cues_jobs %}
+<table>
+  <tr><th>Statut</th><th>Progression</th><th>Détail</th><th>Démarré</th><th>Terminé</th></tr>
+  {% for j in cues_jobs %}
+  <tr>
+    <td>{{ j.statut }}</td>
+    <td>{{ j.fait }}/{{ j.total }}</td>
+    <td class="chemin">{{ j.detail }}</td>
+    <td>{{ j.cree_le }}</td>
+    <td>{{ j.fini_le or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muet">Aucun éclatement lancé pour l'instant.</p>
 {% endif %}
 {% endblock %}

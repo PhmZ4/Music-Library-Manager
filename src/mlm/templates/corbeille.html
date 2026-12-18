@@ -9,10 +9,10 @@
   <div class="carte"><span class="grand">{{ taille | taille }}</span><span class="muet">espace occupé</span></div>
 </div>
 
-<p class="pill-note">Les fichiers « supprimés » depuis l'application atterrissent ici — l'application ne les efface jamais du disque d'elle-même (D11). La purge est définitive et refusée tant qu'un litige est ouvert.</p>
+<p class="pill-note">Les fichiers « supprimés » depuis l'application atterrissent ici — l'application ne les efface jamais du disque d'elle-même (D11). La purge est définitive.</p>
 
 {% if ouverts %}
-<div class="encart ko">{{ ouverts }} litige(s) ouvert(s) — la purge est bloquée jusqu'à leur résolution (menu Litiges).</div>
+<div class="encart ko">{{ ouverts }} litige(s) ouvert(s) — la purge est normalement bloquée jusqu'à leur résolution (menu Litiges). Les fichiers de la corbeille ne sont plus référencés par le catalogue : la purge forcée ci-dessous n'affecte pas ces litiges, elle empêche juste toute récupération.</div>
 {% endif %}
 
 {% if n_fichiers %}
@@ -25,12 +25,22 @@
 </tbody>
 </table>
 <p class="muet">{{ n_fichiers | intcomma }} fichier(s) au total.</p>
+{% if not ouverts %}
 <form method="post" action="/corbeille/purge"
       onsubmit="return confirm('Supprimer définitivement {{ n_fichiers }} fichier(s) de la corbeille ?\nCette action est irréversible.')">
   <input type="hidden" name="confirme" value="true">
-  <button type="submit" {% if ouverts %}disabled{% endif %}>Vider la corbeille</button>
+  <button type="submit">Vider la corbeille</button>
   <span class="muet"> — suppression définitive des fichiers du disque</span>
 </form>
+{% else %}
+<form method="post" action="/corbeille/purge"
+      onsubmit="return confirm('Attention : {{ ouverts }} litige(s) sont encore ouverts.\nSupprimer quand même définitivement {{ n_fichiers }} fichier(s) de la corbeille ?\nCette action est irréversible.')">
+  <label class="case"><input type="checkbox" name="confirme" value="true" required> Je confirme la suppression définitive malgré les litiges ouverts</label>
+  <input type="hidden" name="force" value="true">
+  <button type="submit" class="annuler">Vider la corbeille quand même ({{ ouverts }} litige(s) ouvert(s))</button>
+  <span class="muet"> — purge forcée (vague 7) : les litiges ouverts ne seront pas affectés, mais aucune récupération ne sera possible</span>
+</form>
+{% endif %}
 {% else %}
 <p class="muet">La corbeille est vide.</p>
 {% endif %}

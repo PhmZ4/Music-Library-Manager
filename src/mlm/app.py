@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, db, doublons, enrichissement, formatage, iso, logs, scan, tags
+from . import auth, config, cues, db, doublons, enrichissement, formatage, iso, logs, scan, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
@@ -442,9 +442,14 @@ def litiges(request: Request, type: str = "", statut: str = "ouvert", msg: str =
     # Analyse à chaque visite : rapport à jour, issues créées (idempotent, F7→F10)
     rapport = doublons.analyser(c)
     ouverts = c.execute("SELECT count(*) FROM issues WHERE statut != 'resolu'").fetchone()[0]
+    resolus = c.execute("SELECT count(*) FROM issues WHERE statut = 'resolu'").fetchone()[0]
     par_type = [(r[0], r[1]) for r in c.execute(
         "SELECT type, count(*) FROM issues WHERE statut != 'resolu'"
         " GROUP BY type ORDER BY type").fetchall()]
+    # Vague 7 : récapitulatif des résolutions par action (ce qui est fait).
+    par_action = [(r[0] or "(sans action disque)", r[1]) for r in c.execute(
+        "SELECT action, count(*) FROM issues WHERE statut='resolu'"
+        " GROUP BY action ORDER BY count(*) DESC, action").fetchall()]
     where, args = [], []
     if type:
         where.append("i.type=?")
@@ -477,7 +482,8 @@ def litiges(request: Request, type: str = "", statut: str = "ouvert", msg: str =
     jobs_actifs = [j for j in jobs if j["statut"] == "en_cours"]
     return templates.TemplateResponse(request, "litiges.html", _ctx(
         request, rows=rows, type=type, statut=statut, types=types, msg=msg,
-        rapport=rapport, ouverts=ouverts, par_type=par_type,
+        rapport=rapport, ouverts=ouverts, resolus=resolus,
+        par_type=par_type, par_action=par_action,
         corbeille=doublons.corbeille_stats(), jobs=jobs, jobs_actifs=jobs_actifs))
 
 
@@ -520,8 +526,9 @@ def page_litige_resoudre(issue_id: int, action: str = Form(...), cible: str = Fo
 
 
 @app.post("/corbeille/purge")
-def page_corbeille_purge(confirme: str = Form("")):
-    r = doublons.purger_corbeille(confirme in ("true", "1", "on"))
+def page_corbeille_purge(confirme: str = Form(""), force: str = Form("")):
+    r = doublons.purger_corbeille(confirme in ("true", "1", "on"),
+                                  force in ("true", "1", "on"))
     msg = r.get("message") if r.get("ok") else f"Purge refusée : {r.get('erreur')}"
     return RedirectResponse("/corbeille?msg=" + quote(msg), status_code=303)
 
@@ -567,8 +574,9 @@ def api_doublons_dr():
 
 
 @app.post("/api/corbeille/purge")
-def api_corbeille_purge(confirme: str = Form("")):
-    r = doublons.purger_corbeille(confirme in ("true", "1", "on"))
+def api_corbeille_purge(confirme: str = Form(""), force: str = Form("")):
+    r = doublons.purger_corbeille(confirme in ("true", "1", "on"),
+                                  force in ("true", "1", "on"))
     if not r.get("ok"):
         return JSONResponse(r, status_code=r.get("code", 500))
     return r
@@ -615,6 +623,8 @@ def page_indexation(request: Request, msg: str = ""):
         "SELECT id, type, statut, total, fait, detail FROM jobs"
         " WHERE statut='en_cours'").fetchall()]
     c.close()
+    # Vague 7 : albums mono-fichier avec cue sheet (détection, cache 60 s).
+    det = cues.detecter()
     return templates.TemplateResponse(request, "indexation.html", _ctx(request,
         stats=stats,
         racine=db.music_host_prefix(),
@@ -623,7 +633,19 @@ def page_indexation(request: Request, msg: str = ""):
         jobs=doublons.dernieres_jobs(10),
         derniere_rapide=derniere_rapide,
         derniere_complet=derniere_complet,
+        cues_eclatables=det["eclatables"],
+        cues_ignores=det["ignores"],
     ))
+
+
+@app.post("/indexation/cues")
+def indexation_cues(request: Request):
+    """Vague 7 : éclate les albums mono-fichier avec cue sheet."""
+    r = cues.demarrer()
+    msg = (f"Éclatement lancé ({r['total']} dossier(s)) — job de fond, "
+           f"reprend là où il s'est arrêté" if r.get("ok")
+           else f"Annulé : {r.get('erreur')}")
+    return RedirectResponse(f"/indexation?msg={quote(msg)}", status_code=303)
 
 
 @app.post("/indexation/scan")
