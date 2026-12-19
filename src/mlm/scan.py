@@ -18,6 +18,8 @@ Propriétés :
   perte de données catalogue).
 - `Music/_corbeille` n'est pas indexé (fichiers en attente de purge) ; une
   piste dont le fichier a disparu du disque est retirée du catalogue.
+- Un album à 0 piste dont le dossier a disparu est purgé du catalogue
+  (ligne fantôme) ; dossier encore présent : statut « manquant ».
 - Job en arrière-plan avec progression (table jobs) ; les jobs orphelins sont
   repris au démarrage (vague 1, P1.2).
 """
@@ -75,11 +77,13 @@ def _worker(job_id: int, mode: str):
 
 
 def _resume(s: dict) -> str:
-    err = f", {s['erreurs']} erreur(s) de lecture" if s["erreurs"] else ""
+    err = f", {s['erreurs']} erreur(s) de lecture" if s['erreurs'] else ""
+    phant = (f", {s['albums_phantomes']} album(s) fantôme(s) purgé(s)"
+             if s.get('albums_phantomes') else "")
     return (f"{_n(s['pistes_base'])} pistes ({_n(s['gardo'])} gardées, "
             f"{_n(s['relues'])} relues, {_n(s['nouvelles'])} nouvelles, "
             f"{_n(s['supprimees'])} supprimées), {_n(s['albums'])} albums, "
-            f"{len(s['iso'])} ISO{err} — {s['secondes']} s")
+            f"{len(s['iso'])} ISO{phant}{err} — {s['secondes']} s")
 
 
 def _executer(job_id: int, force: bool) -> dict:
@@ -297,21 +301,42 @@ def _executer(job_id: int, force: bool) -> dict:
             job_id, done, str(dir_c.relative_to(racine)))
 
     # ---------- 4) Fichiers disparus du disque ----------
-    a_vides = set()
     for host, r in list(old_tracks.items()):
         if host not in disk_files_hosts:
             c.execute("DELETE FROM tracks WHERE id=?", (r["id"],))
-            a_vides.add(r["album_id"])
             stats["supprimees"] += 1
     c.commit()
-    for album_id in a_vides:
-        n = c.execute(
-            "SELECT count(*) FROM tracks WHERE album_id=?", (album_id,)).fetchone()[0]
-        if n == 0:
-            c.execute("DELETE FROM enrich_candidates WHERE album_id=?", (album_id,))
-            c.execute("DELETE FROM images WHERE album_id=?", (album_id,))
-            c.execute("DELETE FROM albums WHERE id=?", (album_id,))
+
+    # ---------- 4bis) Albums à 0 piste : purge des fantômes ----------
+    # Un album dont la dernière piste a été retirée (par ce scan, ou par une
+    # opération antérieure : litige résolu, renommage de dossier, déplacement
+    # à la main...) laisse une ligne morte. Règle unique de fin de scan :
+    #  - dossier disparu du disque -> la ligne est purgée (avec ses
+    #    orphelins : issues, images, enrich_candidates) ;
+    #  - dossier encore présent    -> l'album passe en « manquant »
+    #    (ré-indexé dès que des fichiers y reviennent).
+    fantomes = [r["id"] for r in c.execute(
+        "SELECT a.id FROM albums a WHERE NOT EXISTS"
+        " (SELECT 1 FROM tracks t WHERE t.album_id=a.id)").fetchall()]
+    n_phant = 0
+    for album_id in fantomes:
+        a = c.execute(
+            "SELECT dossier, statut, n_pistes FROM albums WHERE id=?",
+            (album_id,)).fetchone()
+        if os.path.isdir(db.container_path(a["dossier"])):
+            if a["statut"] != "manquant" or a["n_pistes"] != 0:
+                c.execute(
+                    "UPDATE albums SET n_pistes=0, statut='manquant'"
+                    " WHERE id=?", (album_id,))
+            continue
+        c.execute("DELETE FROM issues WHERE album_id=?", (album_id,))
+        c.execute("DELETE FROM enrich_candidates WHERE album_id=?", (album_id,))
+        c.execute("DELETE FROM images WHERE album_id=?", (album_id,))
+        c.execute("DELETE FROM albums WHERE id=?", (album_id,))
+        n_phant += 1
+        log.info("album fantôme purgé : %s", a["dossier"])
     c.commit()
+    stats["albums_phantomes"] = n_phant
 
     # ---------- 5) ISO ----------
     for host, taille in sorted(iso_trouves.items()):
