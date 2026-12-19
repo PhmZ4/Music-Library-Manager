@@ -480,28 +480,40 @@ def analyser(c) -> dict:
     for grp in par_cle.values():
         if len(grp) < 2:
             continue
-        if len({g["chemin"] for g in grp}) < 2:
-            continue
-        hashes = {g["hash"] for g in grp if g["hash"]}
-        if len(hashes) == 1:
-            continue  # hash identique : couvert par le doublon exact (point 1)
-        grp_sorted = sorted(grp, key=lambda g: g["id"])
-        a, b = grp_sorted[0], grp_sorted[1]
-        prop = json.dumps({"a": _fiche(a, a["a_titre"]), "b": _fiche(b, b["a_titre"]),
-                           "n_autres": len(grp_sorted) - 1,
-                           "meme_titre": True,
-                           "hash_identique": len(hashes) == 0}, ensure_ascii=False)
-        row = c.execute(
-            "SELECT id, proposition FROM issues WHERE type='doublon' AND album_id IS ?"
-            " AND track_id IS ? AND statut != 'resolu'",
-            (a["album_id"], a["id"])).fetchone()
-        if row is None:
-            _ins_issue(c, "doublon",
-                       "Même titre dans l'album, fichiers distincts — comparer et garder la meilleure version",
-                       a["album_id"], a["id"], [g["id"] for g in grp_sorted[1:]], prop)
-        elif row["proposition"] != prop:
-            c.execute("UPDATE issues SET proposition=? WHERE id=?", (prop, row["id"]))
-        rapport["formats_mixtes"] += 1
+        # Vague 9 : même titre mais NOMS DE FICHIERS distincts = variantes
+        # volontaires (takes, remasters, lives…) — on garde tout, pas de
+        # litige. Litige seulement quand les fichiers partagent le même nom
+        # (cas d'origine du détecteur : formats mixtes — même piste en flac
+        # et en dsf, ou double enregistrement d'un même fichier).
+        par_nom = {}
+        for g in grp:
+            stem = os.path.splitext(os.path.basename(g["chemin"]))[0]
+            par_nom.setdefault(stem, []).append(g)
+        for sub in par_nom.values():
+            if len(sub) < 2:
+                continue
+            if len({g["chemin"] for g in sub}) < 2:
+                continue
+            hashes = {g["hash"] for g in sub if g["hash"]}
+            if len(hashes) == 1:
+                continue  # hash identique : couvert par le doublon exact (point 1)
+            grp_sorted = sorted(sub, key=lambda g: g["id"])
+            a, b = grp_sorted[0], grp_sorted[1]
+            prop = json.dumps({"a": _fiche(a, a["a_titre"]), "b": _fiche(b, b["a_titre"]),
+                               "n_autres": len(grp_sorted) - 1,
+                               "meme_titre": True,
+                               "hash_identique": len(hashes) == 0}, ensure_ascii=False)
+            row = c.execute(
+                "SELECT id, proposition FROM issues WHERE type='doublon' AND album_id IS ?"
+                " AND track_id IS ? AND statut != 'resolu'",
+                (a["album_id"], a["id"])).fetchone()
+            if row is None:
+                _ins_issue(c, "doublon",
+                           "Même titre dans l'album, fichiers distincts — comparer et garder la meilleure version",
+                           a["album_id"], a["id"], [g["id"] for g in grp_sorted[1:]], prop)
+            elif row["proposition"] != prop:
+                c.execute("UPDATE issues SET proposition=? WHERE id=?", (prop, row["id"]))
+            rapport["formats_mixtes"] += 1
 
     # 3. Images orphelines
     orphelines = c.execute("SELECT * FROM images WHERE album_id IS NULL").fetchall()
