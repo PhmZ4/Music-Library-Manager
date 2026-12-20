@@ -12,6 +12,7 @@ Application web monousers de gestion d'une bibliothèque musicale (WAV, FLAC, DS
 | [docs/architecture/02-api.md](docs/architecture/02-api.md) | Endpoints, file de jobs, écrans frontend (HTMX) |
 | [docs/architecture/03-infrastructure-docker.md](docs/architecture/03-infrastructure-docker.md) | Conteneur, image, volumes, exploitation |
 | [docs/architecture/04-protocole-audit-wav.md](docs/architecture/04-protocole-audit-wav.md) | Protocole de confirmation de D8 (phase 0) |
+| [docs/taches-nocturnes.md](docs/taches-nocturnes.md) | Tâche nocturne d'indexation : scan → hash → DR automatiques |
 
 ## Arborescence
 
