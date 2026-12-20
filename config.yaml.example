@@ -5,8 +5,10 @@
 #
 # Priorité : défauts codés < ce fichier < variables d'environnement MLM_*.
 # Sans ce fichier, l'application se comporte exactement comme avant.
-# Le mot de passe (MLM_PASSWORD) reste EXCLUSIVEMENT une variable
-# d'environnement — toute clé de mot de passe ici est ignorée.
+# Le mot de passe (MLM_PASSWORD) et le jeton Discogs (DISCOGS_TOKEN —
+# facultatif ; active la source de repli Discogs de l'enrichissement)
+# restent EXCLUSIVEMENT des variables d'environnement — toute clé ici
+# est ignorée.
 #
 # Après modification : redémarrer le conteneur (docker restart mlm).
 # Aucun rebuild nécessaire.

@@ -9,7 +9,7 @@ Faits vérifiés en conditions réelles (décembre 2026) :
   (HTTP 401 « You must authenticate » sans jeton). Un jeton gratuit suffit
   (discogs.com/settings/developers) ; il se passe via la variable
   d'environnement DISCOGS_TOKEN. Sans jeton, Discogs est proprement ignoré.
-  Limite sans clé : 25 req/min — d'où les espacements ci-dessous.
+  Limite avec jeton : 60 req/min — d'où les espacements ci-dessous.
 - Apple Search (itunes.apple.com/search) est publique, sans clé :
   media=music&entity=album renvoie collectionName, artistName, releaseDate,
   primaryGenreName, artworkUrl100 (agrandissable en remplaçant 100x100 par
@@ -30,10 +30,13 @@ from . import logs
 
 DISCOGS_BASE = "https://api.discogs.com"
 APPLE_BASE = "https://itunes.apple.com"
-USER_AGENT = ("Music-Library-Manager/1.0 "
-              "(bibliotheque musicale locale ; https://github.com/PhmZ4/Music-Library-Manager)")
+# Agent identifié (politique MusicBrainz/Discogs) : URL GitHub du projet.
+# MLM_USER_AGENT permet de le surcharger sans toucher au code.
+USER_AGENT = os.environ.get("MLM_USER_AGENT") or (
+    "Music-Library-Manager/1.0 "
+    "(bibliotheque musicale locale ; https://github.com/PhmZ4/Music-Library-Manager)")
 TIMEOUT = 30
-INTERVALLE_DISCOGS = 1.2   # 25 req/min sans clé : on respire entre les appels
+INTERVALLE_DISCOGS = 1.2   # 60 req/min avec jeton : on respire entre les appels
 MAX_CANDIDATS_DISCOGS = 3  # détails de release chargés au maximum
 
 
@@ -71,7 +74,19 @@ def duree_discogs_vers_ms(duree: str | None) -> int | None:
     return (h * 3600 + m * 60 + s) * 1000
 
 
-def sepparer_titre_discogs(titre: str) -> tuple[str | None, str | None]:
+def _premiere_chaine(valeur):
+    """L'API Discogs renvoie genre/style sous forme de LISTES de chaînes
+    (ex. ["Rock"]) ; on accepte aussi une chaîne brute (défensif)."""
+    if isinstance(valeur, str):
+        return valeur or None
+    if isinstance(valeur, (list, tuple)):
+        for item in valeur:
+            if isinstance(item, str) and item:
+                return item
+    return None
+
+
+def separer_titre_discogs(titre: str) -> tuple[str | None, str | None]:
     """« Artist - Album » -> (« Artist », « Album ») ; sinon (None, titre)."""
     t = (titre or "").strip()
     if " - " in t:
@@ -133,13 +148,14 @@ def rechercher_discogs(artiste: str, titre: str) -> list[dict]:
     for r in data.get("results", []) or []:
         if r.get("type") != "release":
             continue
-        a, t = sepparer_titre_discogs(r.get("title"))
+        a, t = separer_titre_discogs(r.get("title"))
         resultats.append({
             "id": r.get("id"),
             "titre": t,
             "artiste": a or artiste or None,
             "annee": str(r["year"]) if r.get("year") else None,
-            "genre": (r.get("genre") or (r.get("style") or [None])[0]),
+            # Format réel : genre/style sont des LISTES de chaînes.
+            "genre": _premiere_chaine(r.get("genre")) or _premiere_chaine(r.get("style")),
         })
     return resultats
 
@@ -169,14 +185,16 @@ def details_discogs(release_id) -> dict:
     styles = d.get("styles") or []
     genre = (genres[0] if genres else (styles[0] if styles else None))
     artiste = ", ".join(a.get("name") for a in (d.get("artists") or []) if a.get("name")) or None
+    # Format réel vérifié (décembre 2026) : les images portent « uri »
+    # (pleine résolution ~600 px) et « uri150 » (vignette) — PAS « uri120 ».
+    images = d.get("images") or []
     pochette = None
-    for img in d.get("images", []) or []:
-        if img.get("type") == "primary" and img.get("uri120"):
-            pochette = img["uri120"]
+    for img in images:
+        if img.get("type") == "primary":
+            pochette = img.get("uri") or img.get("uri150")
             break
-    if not pochette:
-        images = d.get("images") or []
-        pochette = images[0].get("uri120") if images else None
+    if not pochette and images:
+        pochette = images[0].get("uri") or images[0].get("uri150")
     return {
         "id": d.get("id"),
         "titre": d.get("title"),
@@ -315,11 +333,11 @@ def rechercher_repli(artiste: str, titre: str, pistes_info: list) -> list:
                                           for p in cand["pistes"])
             candidats.append(cand)
     except ErreurSource as e:
-        logs.get("enrichissement").info("repli Discogs ignoré : %s", str(e)[:160])
+        logs.get("enrich").info("repli Discogs ignoré : %s", str(e)[:160])
     if not candidats:
         try:
             for res in rechercher_apple(artiste, titre)[:3]:
                 candidats.append(candidat_depuis_apple(res, titre))
         except ErreurSource as e:
-            logs.get("enrichissement").info("repli Apple ignoré : %s", str(e)[:160])
+            logs.get("enrich").info("repli Apple ignoré : %s", str(e)[:160])
     return candidats

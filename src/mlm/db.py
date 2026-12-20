@@ -86,9 +86,10 @@ def _rebuild_table(c, table: str, defs: dict):
     Vague 12 : procédure « CREATE new → DROP old → RENAME new » recommandée
     par SQLite. L'ancienne version (RENAME old → old_old) réécrivait les
     clés étrangères des autres tables vers `old_old` (SQLite ≥ 3.25,
-    legacy_alter_table off) : avec PRAGMA foreign_keys=ON (défaut sur les
-    builds Python/SQLite récents), tout INSERT dans une table référençante
-    échouait ensuite (« no such table: <table>_old »).
+    legacy_alter_table off) : le schéma pointait alors vers une table
+    supprimée. NB : PRAGMA foreign_keys vaut OFF par défaut dans sqlite3
+    (vérifié) et l'app ne l'active jamais — la procédure ci-dessus reste
+    la seule sûre dans tous les cas.
     """
     cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]
     inconnues = [col for col in cols if col not in defs]

@@ -22,8 +22,11 @@ from . import db, logs
 
 MB_BASE = "https://musicbrainz.org/ws/2"
 CAA_BASE = "https://coverartarchive.org"
-USER_AGENT = ("Music-Library-Manager/0.5 "
-              "(bibliotheque musicale locale ; https://github.com/PhmZ4/Music-Library-Manager)")
+# Agent identifié (contact obligatoire côté MusicBrainz) ; MLM_USER_AGENT
+# permet de le surcharger sans toucher au code.
+USER_AGENT = os.environ.get("MLM_USER_AGENT") or (
+    "Music-Library-Manager/0.5 "
+    "(bibliotheque musicale locale ; https://github.com/PhmZ4/Music-Library-Manager)")
 INTERVALLE_MB = 1.1     # limite MusicBrainz : 1 req/s
 MAX_CANDIDATS = 5       # releases détaillées au maximum
 CAA_PREMIERS = 2        # vérification de pochette pour les 2 premiers candidats
