@@ -1,0 +1,29 @@
+# Music-Library-Manager — configuration
+#
+# Fichier placé dans /data/config.yaml (côté hôte : le dossier monté
+# /home/philippe/mlm/data/ dans le conteneur de production).
+#
+# Priorité : défauts codés < ce fichier < variables d'environnement MLM_*.
+# Sans ce fichier, l'application se comporte exactement comme avant.
+# Le mot de passe (MLM_PASSWORD) reste EXCLUSIVEMENT une variable
+# d'environnement — toute clé de mot de passe ici est ignorée.
+#
+# Après modification : redémarrer le conteneur (docker restart mlm).
+# Aucun rebuild nécessaire.
+
+serveur:
+  port: 8080                 # port d'écoute de l'application (1-65535)
+
+bibliotheque:
+  racine_conteneur: /music   # où la musique est montée dans le conteneur
+  prefixe_hote: /media/philippe/ExtDisk/Music
+  # préfixe des chemins tels que stockés en base (côté hôte).
+  # Défaut : identique à racine_conteneur.
+
+base:
+  chemin: /data/mlm.db       # base SQLite
+  dossier_donnees: /data     # journaux, sauvegardes, etc.
+
+indexation_nocturne:
+  heure: 3                   # 0-23, heure locale du conteneur (UTC en prod)
+  desactivee: false          # true | false (ou MLM_INDEXATION_OFF=1)
