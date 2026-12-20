@@ -15,9 +15,9 @@
 <form method="post" action="/enrichissement/album/{{ a.id }}/valider" id="form-valider">
 <input type="hidden" name="candidat_id" id="candidat-id" value="{{ candidats[0].id }}">
 
-<h2>Candidats MusicBrainz</h2>
+<h2>Candidats</h2>
 <table>
-<thead><tr><th></th><th>Candidat</th><th>Artiste</th><th>Année</th><th>Pistes</th><th>Durée</th><th>Score</th><th>Pochette</th></tr></thead>
+<thead><tr><th></th><th>Candidat</th><th>Artiste</th><th>Année</th><th>Pistes</th><th>Durée</th><th>Score</th><th>Source</th><th>Pochette</th></tr></thead>
 <tbody>
 {% for cand in candidats %}
 <tr class="{{ 'meilleur' if loop.first }}">
@@ -28,6 +28,7 @@
   <td>{{ cand.pistes | length }}</td>
   <td>{{ cand.duree_totale_ms | duree if cand.duree_totale_ms else '—' }}</td>
   <td><span class="badge {{ 'badge-ok' if cand.score >= 60 else 'badge-warn' }}">{{ cand.score }}</span></td>
+  <td><span class="muet">{{ cand.source | source_label }}{% if cand.source == 'apple' %} (album seul){% endif %}</span></td>
   <td>{{ 'oui' if cand.pochette else 'non' }}</td>
 </tr>
 {% endfor %}
@@ -36,7 +37,7 @@
 
 <h2>Champs à appliquer</h2>
 <p class="muet">Cocher les champs du candidat à écrire dans les fichiers. Chaque écriture est
-journalisée (onglet Journal, source « musicbrainz ») et peut y être annulée.</p>
+journalisée (onglet Journal, source « musicbrainz / discogs / apple ») et peut y être annulée.</p>
 <div class="champs-grille">
   {% for ch in champs %}
   <label class="case"><input type="checkbox" name="champs" value="{{ ch }}" checked
@@ -49,13 +50,13 @@ journalisée (onglet Journal, source « musicbrainz ») et peut y être annulée
 {% for cand in candidats %}
 <div class="cand-detail" data-mbid="{{ cand.mbid }}" {{ 'hidden' if not loop.first }}>
   <table class="diff">
-  <thead><tr><th>Champ</th><th>Actuel (bibliothèque)</th><th>Proposition (MusicBrainz)</th></tr></thead>
+  <thead><tr><th>Champ</th><th>Actuel (bibliothèque)</th><th>Proposition ({{ cand.source | source_label }})</th></tr></thead>
   <tbody>
   <tr><td>Artiste</td><td>{{ art.nom if art else '—' }}</td><td class="{{ 'diff' if (art and cand.artiste and cand.artiste != art.nom) }}">{{ cand.artiste or '—' }}</td></tr>
   <tr><td>Album</td><td>{{ a.titre }}</td><td class="{{ 'diff' if cand.titre and cand.titre != a.titre }}">{{ cand.titre or '—' }}</td></tr>
   <tr><td>Année</td><td>{{ a.annee or '—' }}</td><td class="{{ 'diff' if cand.annee and cand.annee != a.annee }}">{{ cand.annee or '—' }}</td></tr>
   <tr><td>Genre</td><td>{{ a.genre or '—' }}</td><td class="{{ 'diff' if cand.genre and cand.genre != a.genre }}">{{ cand.genre or '—' }}</td></tr>
-  <tr><td>Pochette</td><td>{{ 'oui' if a.chemin_pochette else 'non' }}</td><td class="{{ 'diff' if cand.pochette and not a.chemin_pochette }}">{{ 'téléchargeable (Cover Art Archive)' if cand.pochette else 'non disponible' }}</td></tr>
+  <tr><td>Pochette</td><td>{{ 'oui' if a.chemin_pochette else 'non' }}</td><td class="{{ 'diff' if cand.pochette and not a.chemin_pochette }}">{{ 'disponible (' ~ (cand.source | source_label) ~ ')' if cand.pochette else 'non disponible' }}</td></tr>
   </tbody>
   </table>
   <h3>Pistes (appariement par position)</h3>

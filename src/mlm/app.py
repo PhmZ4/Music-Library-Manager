@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, cues, db, doublons, enrichissement, formatage, iso, logs, scan, tags
+from . import auth, config, cues, db, doublons, enrichissement, formatage, iso, logs, scan, sources, tags
 import json
 from PIL import Image, UnidentifiedImageError
 import io
@@ -26,6 +26,7 @@ templates.env.filters["duree"] = formatage.duree
 templates.env.filters["intcomma"] = lambda v: f"{v:,}".replace(",", " ")
 templates.env.filters["duree_album"] = formatage.duree_album  # vague 1 P0.3 : duree_album = secondes
 templates.env.filters["format_audio"] = lambda v, sr, bd, dsd: formatage.format_audio(v, sr, bd, dsd)
+templates.env.filters["source_label"] = sources.source_label  # vague 12 : provenance des candidats
 
 
 def _db1(v) -> str:
@@ -1166,7 +1167,12 @@ def enrich_liste(request: Request, filtres: str = "", msg: str = ""):
 
 
 def _candidates_api(album, pistes) -> list:
-    """Recherche MusicBrainz : candidats détaillés, score, pochette (D2)."""
+    """Recherche de candidats : MusicBrainz d'abord, puis sources de repli
+    (Discogs si DISCOGS_TOKEN configuré, Apple en complément) quand MB ne
+    trouve pas l'album. Chaque candidat porte sa « source » ; le MBID n'est
+    écrit ni dans les tags ni dans albums.mbid que pour les candidats
+    MusicBrainz (validation D11 inchangée : tout reste validé par un humain).
+    """
     titre = album["titre"] or os.path.basename(album["dossier"])
     artiste = None
     if album["artist_id"]:
@@ -1194,14 +1200,19 @@ def _candidates_api(album, pistes) -> list:
                 continue
     for rel in releases_detaillées:
         cand = enrichissement.candidat_depuis_release(rel, pistes_info)
+        cand["source"] = "musicbrainz"
         cand["score"] = enrichissement._score(cand, pistes_info)
         # durée totale du candidat (affichage, précalculée Python — Jinja ne
         # permet pas l'accumulation fiable dans une boucle)
         cand["duree_totale_ms"] = sum((p.get("duree_ms") or 0) for p in cand["pistes"])
         candidats.append(cand)
+    # --- Sources de repli (vague 12) : seulement si MB n'a rien trouvé ---
+    if not candidats and not album["mbid"]:
+        candidats = sources.rechercher_repli(artiste or "", titre, pistes_info)
     candidats.sort(key=lambda x: x["score"], reverse=True)
-    # Pochette disponible ? (les 2 meilleurs candidats seulement)
-    for cand in candidats[:enrichissement.CAA_PREMIERS]:
+    # Pochette disponible ? (les 2 meilleurs candidats MusicBrainz seulement —
+    # les candidats de repli portent déjà leur propre pochette)
+    for cand in [c for c in candidats if c.get("source") == "musicbrainz"][:enrichissement.CAA_PREMIERS]:
         time.sleep(enrichissement.INTERVALLE_MB)
         url = enrichissement.pochette_caa(cand["mbid"])
         cand["pochette"] = url is not None
@@ -1234,7 +1245,8 @@ def enrich_rechercher(album_id: int):
         c.close()
         return RedirectResponse(
             "/enrichissement?msg=" + quote(
-                "Aucun candidat trouvé sur MusicBrainz — album laissé tel quel (D11)"),
+                "Aucun candidat trouvé sur MusicBrainz, Discogs ni Apple — "
+                "album laissé tel quel (D11)"),
             status_code=303)
     # Candidats précédents : passés en 'obsolete' (pas de suppression, D11)
     c.execute("UPDATE enrich_candidates SET statut='obsolete' WHERE album_id=? AND statut='en_attente'",
@@ -1332,7 +1344,7 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
                 if vals_album:
                     changes = tags.ecrire(chemin_c, vals_album)
                     if changes:
-                        _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+                        _journal(c, "piste", t["id"], t["chemin"], changes, source=cand.get("source", "musicbrainz"))
                 # 1b) champs de piste (appariement par position)
                 vals = {}
                 cp = cand_pistes[i] if i < len(cand_pistes) else None
@@ -1347,16 +1359,20 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
                 if vals:
                     changes = tags.ecrire(chemin_c, vals)
                     if changes:
-                        _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+                        _journal(c, "piste", t["id"], t["chemin"], changes, source=cand.get("source", "musicbrainz"))
                 # 1c) MBID (D1) : l'album id est toujours écrit à la validation ;
                 # le track id seulement si les pistes ont été validées (le
-                # pairing par position est alors accepté par l'utilisateur)
-                changes = tags.ecrire_mbid(
-                    chemin_c, mbid_album=cand["mbid"],
-                    mbid_piste=(cp.get("rec_mbid")
-                                if (cp and "pistes" in champs) else None))
-                if changes:
-                    _journal(c, "piste", t["id"], t["chemin"], changes, source="musicbrainz")
+                # pairing par position est alors accepté par l'utilisateur).
+                # Vague 12 : réservé aux candidats MusicBrainz — les identifiants
+                # Discogs/Apple ne sont jamais écrits dans les tags.
+                if cand.get("source", "musicbrainz") == "musicbrainz":
+                    changes = tags.ecrire_mbid(
+                        chemin_c, mbid_album=cand["mbid"],
+                        mbid_piste=(cp.get("rec_mbid")
+                                    if (cp and "pistes" in champs) else None))
+                    if changes:
+                        _journal(c, "piste", t["id"], t["chemin"], changes,
+                                 source=cand.get("source", "musicbrainz"))
             except Exception as e:
                 erreurs.append(f"{os.path.basename(t['chemin'])} : {str(e)[:120]}")
         # --- 2) base ---
@@ -1375,7 +1391,10 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
             c.execute("UPDATE albums SET annee=? WHERE id=?", (cand["annee"], album_id))
         if "genre" in champs and cand.get("genre") and cand["genre"] != album["genre"]:
             c.execute("UPDATE albums SET genre=? WHERE id=?", (cand["genre"], album_id))
-        c.execute("UPDATE albums SET mbid=? WHERE id=?", (cand["mbid"], album_id))
+        # Vague 12 : albums.mbid n'est mis à jour que pour les candidats
+        # MusicBrainz (un id Discogs/Apple casserait le re-matching D1).
+        if cand.get("source", "musicbrainz") == "musicbrainz":
+            c.execute("UPDATE albums SET mbid=? WHERE id=?", (cand["mbid"], album_id))
         for i, t in enumerate(tracks):
             cp = cand_pistes[i] if i < len(cand_pistes) else None
             sets, args2 = [], []
@@ -1425,10 +1444,12 @@ def enrich_valider(album_id: int, candidat_id: int = Form(...), champs: list = F
                                   " VALUES (?,?,?,?)", (album_id, cible_host, im.width, im.height))
                     c.execute("UPDATE albums SET chemin_pochette=? WHERE id=?",
                               (cible_host, album_id))
+                    _src_poch = cand.get("source", "musicbrainz")
+                    _label_poch = sources.source_label(_src_poch)
                     _journal(c, "album", album_id, cible_host,
-                             [("pochette", None, "téléchargée (Cover Art Archive)")],
-                             source="musicbrainz")
-                    infos.append(f"pochette téléchargée (Cover Art Archive) : "
+                             [("pochette", None, f"téléchargée ({_label_poch})")],
+                             source=_src_poch)
+                    infos.append(f"pochette téléchargée ({_label_poch}) : "
                                  f"{os.path.basename(cible_host)}")
             except Exception as e:
                 erreurs.append(f"pochette : {str(e)[:120]}")
