@@ -13,6 +13,7 @@ Application web monousers de gestion d'une bibliothèque musicale (WAV, FLAC, DS
 | [docs/architecture/03-infrastructure-docker.md](docs/architecture/03-infrastructure-docker.md) | Conteneur, image, volumes, exploitation |
 | [docs/architecture/04-protocole-audit-wav.md](docs/architecture/04-protocole-audit-wav.md) | Protocole de confirmation de D8 (phase 0) |
 | [docs/taches-nocturnes.md](docs/taches-nocturnes.md) | Tâche nocturne d'indexation : scan → hash → DR automatiques |
+| [config.yaml.example](config.yaml.example) | Exemple de fichier de configuration (`/data/config.yaml`) |
 
 ## Arborescence
 
@@ -20,6 +21,19 @@ Application web monousers de gestion d'une bibliothèque musicale (WAV, FLAC, DS
     docker/        Dockerfile, docker-compose.yml
     requirements.txt
     src/mlm/       code applicatif (à partir de la phase 1)
+
+## Configuration
+
+L'application lit un fichier optionnel `/data/config.yaml` au démarrage
+(exemple : [config.yaml.example](config.yaml.example)). Priorité :
+défauts codés < fichier < variables d'environnement `MLM_*` — sans
+fichier, le comportement est identique à l'ancienne version.
+
+Paramètres couvert : port, chemins (bibliothèque, base, données),
+préfixe des chemins stockés en base, heure de l'indexation nocturne.
+Le mot de passe (`MLM_PASSWORD`) reste exclusivement une variable
+d'environnement. Après modification du fichier : `docker restart mlm`
+(aucun rebuild).
 
 ## Cycle de développement
 

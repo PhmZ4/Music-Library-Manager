@@ -1,7 +1,8 @@
 """Accès à la base SQLite (lecture seule pour la phase 1)."""
-import os
 import sqlite3
 import threading
+
+from . import config
 
 # Vague 5 : les migrations ne tournent qu'une fois par process.
 # Avant : chaque connect() exécutait ~10 DDL (qui prennent le verrou d'écriture)
@@ -13,21 +14,21 @@ _MIG_FAIT = {"fait": False}
 
 
 def db_path() -> str:
-    return os.environ.get("MLM_DB_PATH", "/data/mlm.db")
+    return config.DB_PATH
 
 
 def data_dir() -> str:
-    return os.environ.get("MLM_DATA_DIR", "/data")
+    return config.DATA_DIR
 
 
 def music_root() -> str:
-    return os.environ.get("MLM_MUSIC_ROOT", "/music")
+    return config.MUSIC_ROOT
 
 
 def music_host_prefix() -> str:
     """Préfixe des chemins tels que stockés dans la base (côté hôte).
     Permet au conteneur de les traduire vers le point de montage."""
-    return os.environ.get("MLM_MUSIC_HOST_PREFIX", music_root()).rstrip("/")
+    return config.MUSIC_HOST_PREFIX.rstrip("/")
 
 
 def container_path(chemin: str) -> str:
