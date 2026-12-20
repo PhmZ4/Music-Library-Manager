@@ -993,6 +993,7 @@ def annuler_ecriture(entry_id: int):
         return JSONResponse({"erreur": "annulation non supportée pour l'intégration de pochette (réintégrez l'ancienne pochette)"}, status_code=400)
     try:
         if not _chemin_ok(entry["chemin_fichier"]):
+            c.close()
             return JSONResponse({"erreur": "chemin invalide"}, status_code=400)
         champ = entry["champ"]
         if champ in CHAMPS_PISTE:
@@ -1016,12 +1017,12 @@ def annuler_ecriture(entry_id: int):
             c.execute("UPDATE tracks SET statut=? WHERE id=?",
                       (_statut_piste(t["titre"], t["num_piste"], t["statut"]), t["id"]))
         c.commit()
+        c.close()
         return JSONResponse({"ok": True, "infos": [f"rétabli : {champ} -> {entry['ancienne_valeur'] or '(supprimé)'}"]})
     except Exception as e:
         c.rollback()
         c.close()
         return JSONResponse({"erreur": f"erreur : {str(e)[:200]}"}, status_code=500)
-    c.close()
 
 
 # ----------------------------------------------------------------------

@@ -5,7 +5,7 @@ prints au démarrage, échecs d'écriture perdus dans les réponses HTTP).
 Maintenant :
 - un seul logger « mlm » (enfants : mlm.iso, mlm.doublons, mlm.auth,
   mlm.edition, mlm.enrich, mlm.caa, mlm.quarantaine, mlm.corbeille,
-  mlm.job, mlm.main)
+  mlm.job, mlm.main, mlm.scan, mlm.taches, mlm.cue)
 - format : horodatage UTC | NIVEAU | module | message
 - stdout (docker logs) + fichier <data>/mlm.log avec rotation (10 Mo × 5)
 - tag_writes (D7) reste la source de vérité du *quoi* a été écrit ;

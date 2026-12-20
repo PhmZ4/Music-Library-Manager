@@ -79,14 +79,14 @@ Déroulé (statuts `iso_jobs`) : `attente` → `en_cours` (sacd_extract, timeout
 démarrage (vague 1, P1.2) ; re-cliquer « Extraire » est sûr (sacd_extract
 réécrit au même nom).
 
-## 6. Enrichissement MusicBrainz (F9)
+## 6. Enrichissement MusicBrainz + repli Discogs/Apple (F9, vague 12)
 
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/enrichissement` | Liste des albums éligibles (incomplets, quarantaine, sans pochette) — onglets Tous / Incomplets / Quarantaine / **Exclus** |
-| POST | `/enrichissement/{id}/rechercher` | Recherche MusicBrainz (1 req/s, retries, repli titre seul) → candidats dans la base → 303 vers la vue de comparaison |
-| GET | `/enrichissement/album/{id}` | Vue de comparaison : diff côte à côte, score, sélection par champ (cases), boutons Valider / Rejeter / **Laisser tel quel** |
-| POST | `/enrichissement/album/{id}/valider` | Écriture des champs cochés : tags + MBID (D1, frames TXXX **préservées** — vague 1, P1.1) + base + journal ; pochette cochée → téléchargement CAA (D3) ; **sortie de quarantaine automatique** après validation (cadrage §9.6, actée vague 3) |
+| POST | `/enrichissement/{id}/rechercher` | Recherche MusicBrainz (1 req/s, retries, repli titre seul) ; si rien : repli **Discogs** (nécessite `DISCOGS_TOKEN`, sinon la source est ignorée) puis **Apple Search** (métadonnées d'album seulement) — chaque candidat porte sa `source` → candidats dans la base → 303 vers la vue de comparaison |
+| GET | `/enrichissement/album/{id}` | Vue de comparaison : diff côte à côte, score, **source du candidat**, sélection par champ (cases), boutons Valider / Rejeter / **Laisser tel quel** |
+| POST | `/enrichissement/album/{id}/valider` | Écriture des champs cochés : tags + MBID (**MusicBrainz uniquement** — D1, frames TXXX **préservées** — vague 1, P1.1) + base + journal ; pochette cochée → téléchargement CAA ou URL de la source de repli (D3) ; **sortie de quarantaine automatique** après validation (cadrage §9.6, actée vague 3) |
 | POST | `/enrichissement/album/{id}/rejeter` | Passe les candidats `en_attente` en `rejete` (aucune écriture fichier) |
 | POST | `/enrichissement/{id}/exclure` | « Laisser tel quel » : flag `enrich_exclu` — sortie de la liste, réversible, sans écriture fichier |
 | POST | `/enrichissement/{id}/inclure` | Réinclusion (lève le flag) |
@@ -97,6 +97,11 @@ quarantaine : déplacement `Music/_a_classer/...` → `Music/<Genre>/<Artiste>/<
 (genre de repli « Divers », composants assainis anti-traversée — vague 2, P2.3) ;
 conflit de destination → aucun déplacement, litige créé, l'album reste en
 quarantaine (D11). C'est le **seul déplacement** effectué par l'application.
+
+Vague 12 : les identifiants Discogs/Apple (préfixés `discogs:`/`apple:`)
+ne sont **jamais** écrits dans les tags ni dans `albums.mbid` — seul
+MusicBrainz écrit des MBID (D1). Le journal `tag_writes` porte la source
+de chaque écriture (manuel/musicbrainz/import/discogs/apple, filtre Journal).
 
 ## 7. Litiges, doublons, corbeille (F7, F10, D11)
 

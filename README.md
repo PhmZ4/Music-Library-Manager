@@ -1,6 +1,6 @@
 # Music-Library-Manager
 
-Application web monousers de gestion d'une bibliothèque musicale (WAV, FLAC, DSF, ISO SACD) hébergée sur un serveur Linux : indexation, métadonnées, extraction d'ISO SACD, enrichissement via MusicBrainz. La lecture est assurée par Lyrion Music Server (hors périmètre).
+Application web monousers de gestion d'une bibliothèque musicale (WAV, FLAC, DSF, ISO SACD) hébergée sur un serveur Linux : indexation, métadonnées, extraction d'ISO SACD, enrichissement via MusicBrainz (repli automatique Discogs / Apple Search). La lecture est assurée par Lyrion Music Server (hors périmètre).
 
 ## Documents
 
@@ -31,13 +31,16 @@ fichier, le comportement est identique à l'ancienne version.
 
 Paramètres couvert : port, chemins (bibliothèque, base, données),
 préfixe des chemins stockés en base, heure de l'indexation nocturne.
-Le mot de passe (`MLM_PASSWORD`) reste exclusivement une variable
-d'environnement. Après modification du fichier : `docker restart mlm`
-(aucun rebuild).
+Le mot de passe (`MLM_PASSWORD`) et le jeton Discogs (`DISCOGS_TOKEN`,
+facultatif — active la source de repli Discogs de l'enrichissement)
+restent exclusivement des variables d'environnement. Sans `DISCOGS_TOKEN`,
+MusicBrainz replie sur Apple Search. Après modification du fichier :
+`docker restart mlm` (aucun rebuild).
 
 ## Cycle de développement
 
 Travail sur des branches `hermes/…` → PR → relecture → merge sur `main` (push direct sur `main` interdit par hook).
+Tests : `python3 tests/test_vague12.py` depuis la racine (stubs httpx/mutagen/fastapi, sans réseau ni conteneur) — à relancer après toute modification de l'enrichissement.
 
 ## Phases
 
