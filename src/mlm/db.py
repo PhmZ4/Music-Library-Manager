@@ -81,15 +81,23 @@ _ALBUMS_DEFS = {
 
 def _rebuild_table(c, table: str, defs: dict):
     """Reconstruit `table` avec les mêmes colonnes (définitions `defs`) :
-    utilisé pour lever des contraintes UNIQUE sans perte de données."""
+    utilisé pour lever des contraintes UNIQUE/CHECK sans perte de données.
+
+    Vague 12 : procédure « CREATE new → DROP old → RENAME new » recommandée
+    par SQLite. L'ancienne version (RENAME old → old_old) réécrivait les
+    clés étrangères des autres tables vers `old_old` (SQLite ≥ 3.25,
+    legacy_alter_table off) : avec PRAGMA foreign_keys=ON (défaut sur les
+    builds Python/SQLite récents), tout INSERT dans une table référençante
+    échouait ensuite (« no such table: <table>_old »).
+    """
     cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]
     inconnues = [col for col in cols if col not in defs]
     if inconnues:
         raise RuntimeError(f"colonnes inattendues dans {table} : {inconnues}")
-    c.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
-    c.execute(f"CREATE TABLE {table} (" + ",\n".join(defs[col] for col in cols) + ")")
-    c.execute(f"INSERT INTO {table} ({', '.join(cols)}) SELECT {', '.join(cols)} FROM {table}_old")
-    c.execute(f"DROP TABLE {table}_old")
+    c.execute(f"CREATE TABLE {table}_new (" + ",\n".join(defs[col] for col in cols) + ")")
+    c.execute(f"INSERT INTO {table}_new ({', '.join(cols)}) SELECT {', '.join(cols)} FROM {table}")
+    c.execute(f"DROP TABLE {table}")
+    c.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
 
 
 _ISO_JOBS_DEFS = {
@@ -103,6 +111,20 @@ _ISO_JOBS_DEFS = {
     "pistes_ecrites": "pistes_ecrites INTEGER NOT NULL DEFAULT 0",
     "iso_supprime": "iso_supprime INTEGER NOT NULL DEFAULT 0",
     "detail": "detail TEXT",
+}
+
+# Vague 12 : le journal accepte désormais les sources de repli Discogs/Apple
+# (l'ancienne contrainte CHECK refusait toute autre valeur).
+_TAG_WRITES_DEFS = {
+    "id": "id INTEGER PRIMARY KEY AUTOINCREMENT",
+    "quand": "quand TEXT NOT NULL",
+    "entite_type": "entite_type TEXT NOT NULL CHECK (entite_type IN ('album','piste'))",
+    "entite_id": "entite_id INTEGER NOT NULL",
+    "champ": "champ TEXT NOT NULL",
+    "ancienne_valeur": "ancienne_valeur TEXT",
+    "nouvelle_valeur": "nouvelle_valeur TEXT",
+    "source": "source TEXT NOT NULL CHECK (source IN ('manuel','musicbrainz','import','discogs','apple'))",
+    "chemin_fichier": "chemin_fichier TEXT NOT NULL",
 }
 
 
@@ -142,6 +164,12 @@ def _migrations(c):
     if "enrich_exclu" not in cols:
         c.execute("ALTER TABLE albums ADD COLUMN enrich_exclu INTEGER"
                   " NOT NULL DEFAULT 0")
+    # Vague 12 : le journal (tag_writes) accepte les sources Discogs/Apple —
+    # reconstruction si l'ancienne contrainte CHECK est encore en place.
+    tw_sql = c.execute("SELECT sql FROM sqlite_master WHERE type='table'"
+                       " AND name='tag_writes'").fetchone()
+    if tw_sql and tw_sql[0] and "discogs" not in tw_sql[0]:
+        _rebuild_table(c, "tag_writes", _TAG_WRITES_DEFS)
     # --- Migrations vague 1 (idempotentes) ---
     # P1.3 : iso_jobs.iso_id perd son UNIQUE — une même ISO doit pouvoir être
     # re-éxtrayée (échec, doute, nouvelle version de l'image).

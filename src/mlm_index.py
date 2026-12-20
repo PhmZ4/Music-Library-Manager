@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS tag_writes (
     champ TEXT NOT NULL,
     ancienne_valeur TEXT,
     nouvelle_valeur TEXT,
-    source TEXT NOT NULL CHECK (source IN ('manuel','musicbrainz','import')),
+    source TEXT NOT NULL CHECK (source IN ('manuel','musicbrainz','import','discogs','apple')),
     chemin_fichier TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS enrich_candidates (

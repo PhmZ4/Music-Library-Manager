@@ -11,6 +11,8 @@ L'annulation rétablit la valeur précédente et est elle-même journalisée.</p
     <option value="">toutes sources</option>
     <option value="manuel" {% if source=='manuel' %}selected{% endif %}>manuel</option>
     <option value="musicbrainz" {% if source=='musicbrainz' %}selected{% endif %}>musicbrainz</option>
+    <option value="discogs" {% if source=='discogs' %}selected{% endif %}>discogs</option>
+    <option value="apple" {% if source=='apple' %}selected{% endif %}>apple</option>
     <option value="import" {% if source=='import' %}selected{% endif %}>import</option>
   </select>
   <select name="entite_type">
