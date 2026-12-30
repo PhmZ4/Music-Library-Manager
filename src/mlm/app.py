@@ -624,8 +624,15 @@ def page_indexation(request: Request, msg: str = ""):
         "SELECT id, type, statut, total, fait, detail FROM jobs"
         " WHERE statut='en_cours'").fetchall()]
     c.close()
-    # Vague 7 : albums mono-fichier avec cue sheet (détection, cache 60 s).
+    # Vague 7 : albums mono-fichier avec cue sheet.
+    # Vague 13 : détection sans blocage — dernier résultat connu servi
+    # immédiatement ; si le cache a plus de 60 s, un re-walk complet se fait
+    # en arrière-plan et la page l'indique.
     det = cues.detecter()
+    cues_note = ""
+    if time.time() - (det.get("ts") or 0) >= cues.TTL_DETECT_S:
+        cues_note = ("Détection des cue sheets en cours en arrière-plan — "
+                     "résultats ci-dessous : derniers connus, actualisation imminente.")
     return templates.TemplateResponse(request, "indexation.html", _ctx(request,
         stats=stats,
         racine=db.music_host_prefix(),
@@ -636,6 +643,7 @@ def page_indexation(request: Request, msg: str = ""):
         derniere_complet=derniere_complet,
         cues_eclatables=det["eclatables"],
         cues_ignores=det["ignores"],
+        cues_note=cues_note,
     ))
 
 

@@ -37,6 +37,7 @@
 </div>
 
 <h2>Albums mono-fichier avec cue sheet (vague 7)</h2>
+{% if cues_note %}<p class="muet">{{ cues_note }}</p>{% endif %}
 {% if cues_eclatables %}
 <p class="muet">{{ cues_eclatables | length }} album(s) stocké(s) en un seul fichier FLAC avec cue sheet — l'éclatement coupe le fichier en pistes unitaires, écrit les métadonnées (titre, artiste, n° de piste…), puis déplace le fichier source, le cue et le log en corbeille (récupérables tant que la corbeille n'est pas purgée). Job de fond de plusieurs heures, reprenable en cas d'interruption ; un scan rapide indexe les nouvelles pistes à la fin.</p>
 <form class="inline" method="post" action="/indexation/cues">
