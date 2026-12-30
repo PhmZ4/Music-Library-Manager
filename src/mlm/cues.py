@@ -8,7 +8,8 @@ piste.
 
 Ce module éclate le fichier en pistes unitaires, avec leurs métadonnées :
 
-- Détection (lecture seule, mise en cache 60 s) : un dossier est « éclatable »
+- Détection (lecture seule, vague 13 : cache disque persistant + re-walk
+  en arrière-plan — la page ne bloque plus) : un dossier est « éclatable »
   s'il contient exactement UN fichier audio FLAC et UN `.cue` dont la ligne
   FILE pointe vers ce fichier. Les autres cas (cues orphelins, dossiers
   multi-fichiers, multi-cues, DSD) sont listés avec un motif et ignorés.
@@ -31,10 +32,12 @@ Ce module éclate le fichier en pistes unitaires, avec leurs métadonnées :
 - Lecture seule sur la bibliothèque hors des dossiers traités ; aucun
   fichier existant n'est jamais modifié.
 """
+import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +46,10 @@ from . import db, doublons, logs, tags
 
 TTL_DETECT_S = 60
 _detect_cache = {"ts": 0.0, "valeur": None}
+# Vague 13 : au plus un re-walk de détection en arrière-plan à la fois.
+_refresh_lock = threading.Lock()
+_refresh_en_cours = False
+FICHIER_CACHE_DETECTION = "cues_detection.json"
 
 _LOG = "cue"
 
@@ -153,25 +160,46 @@ def parser_cue(text: str) -> dict:
 # Détection
 # ----------------------------------------------------------------------
 
-def detecter() -> dict:
-    """Liste les dossiers de la bibliothèque avec leur état cue.
+def _chemin_cache_disque() -> Path:
+    """Vague 13 : le dernier résultat de détection survit aux redémarrages
+    (écrit dans le dossier de données, à côté de la base)."""
+    return Path(db.data_dir()) / FICHIER_CACHE_DETECTION
 
-    Retourne {"eclatables": [...], "ignores": [...]} :
-    - eclatables : exactement 1 FLAC + 1 .cue pointant dessus ;
-    - ignores : tout le reste (motif lisible pour l'utilisateur).
-    Mise en cache 60 s (déploiement 6-bis, P3.5).
-    """
-    now = time.time()
-    if (_detect_cache["valeur"] is not None
-            and now - _detect_cache["ts"] < TTL_DETECT_S):
-        return _detect_cache["valeur"]
+
+def _ecrire_cache_disque(valeur: dict) -> None:
+    try:
+        p = _chemin_cache_disque()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(valeur, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)  # écriture atomique
+    except OSError as e:
+        logs.get(_LOG).warning("cache détection cue : écriture disque impossible (%s)", e)
+
+
+def _lire_cache_disque():
+    """Retourne le dernier résultat persisté, ou None (absent/corrompu)."""
+    try:
+        data = json.loads(_chemin_cache_disque().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (isinstance(data, dict)
+            and isinstance(data.get("eclatables"), list)
+            and isinstance(data.get("ignores"), list)):
+        return data
+    return None
+
+
+def _detecter_scan():
+    """Walk bloquant de la bibliothèque (quelques dizaines de secondes sur
+    gros volume USB). Retourne None si la bibliothèque est indisponible —
+    dans ce cas RIEN n'est mis en cache : le dernier résultat connu (mémoire
+    ou disque) est conservé tel quel."""
     racine = Path(db.music_root())
     prefix = db.music_host_prefix()
-    eclatables, ignores = [], []
     if not racine.is_dir():
-        _detect_cache.update(ts=now, valeur={"eclatables": [], "ignores": []})
-        return _detect_cache["valeur"]
-
+        return None
+    eclatables, ignores = [], []
     for root, dirs, files in os.walk(racine):
         rp = Path(root)
         parts = rp.relative_to(racine).parts
@@ -230,8 +258,66 @@ def detecter() -> dict:
         })
     eclatables.sort(key=lambda d: d["dossier"])
     ignores.sort(key=lambda d: d["dossier"])
-    _detect_cache.update(ts=now, valeur={"eclatables": eclatables, "ignores": ignores})
-    return _detect_cache["valeur"]
+    valeur = {"eclatables": eclatables, "ignores": ignores, "ts": time.time()}
+    _detect_cache.update(ts=valeur["ts"], valeur=valeur)
+    _ecrire_cache_disque(valeur)
+    return valeur
+
+
+def _lancer_rafraichissement() -> None:
+    """Vague 13 : re-walk en arrière-plan (au plus un à la fois). La page
+    sert immédiatement le dernier résultat connu pendant ce re-walk."""
+    global _refresh_en_cours
+    with _refresh_lock:
+        if _refresh_en_cours:
+            return
+        _refresh_en_cours = True
+
+    def _run():
+        global _refresh_en_cours
+        try:
+            _detecter_scan()
+        except Exception as e:
+            logs.get(_LOG).error("rafraîchissement détection cue en arrière-plan : %s", e)
+        finally:
+            with _refresh_lock:
+                _refresh_en_cours = False
+
+    threading.Thread(target=_run, daemon=True, name="cues-detection").start()
+
+
+def detecter(force: bool = False) -> dict:
+    """Liste les dossiers de la bibliothèque avec leur état cue.
+
+    Retourne {"eclatables": [...], "ignores": [...], "ts": ...} :
+    - eclatables : exactement 1 FLAC + 1 .cue pointant dessus ;
+    - ignores : tout le reste (motif lisible pour l'utilisateur).
+
+    Vague 13 (stale-while-revalidate) — la page /indexation ne bloque plus :
+    - cache mémoire frais (< 60 s) : renvoyé tel quel ;
+    - cache périmé : dernier résultat connu renvoyé immédiatement (mémoire,
+      sinon cache disque persistant) pendant qu'un re-walk complet se fait
+      en arrière-plan ;
+    - aucun résultat connu (tout premier démarrage) : un walk synchrone,
+      inévitable une seule fois ;
+    - force=True (lancement du job d'éclatement) : re-walk synchrone,
+      le job doit partir sur une liste fraîche.
+    """
+    now = time.time()
+    if (not force and _detect_cache["valeur"] is not None
+            and now - _detect_cache["ts"] < TTL_DETECT_S):
+        return _detect_cache["valeur"]
+    if force:
+        scanne = _detecter_scan()
+        return scanne if scanne is not None else {"eclatables": [], "ignores": [], "ts": now}
+    valeur = _detect_cache["valeur"]
+    if valeur is None:
+        valeur = _lire_cache_disque()
+    if valeur is not None:
+        _lancer_rafraichissement()
+        return valeur
+    scanne = _detecter_scan()
+    return scanne if scanne is not None else {"eclatables": [], "ignores": [], "ts": now}
 
 
 # ----------------------------------------------------------------------
@@ -244,7 +330,8 @@ def demarrer() -> dict:
         return {"ok": False, "erreur": "un job d'éclatement est déjà en cours"}
     if doublons.jobs_actifs("scan"):
         return {"ok": False, "erreur": "un scan est en cours — attendez sa fin"}
-    det = detecter()
+    # Vague 13 : re-walk synchrone — le job doit partir sur une liste fraîche.
+    det = detecter(force=True)
     if not det["eclatables"]:
         return {"ok": False, "erreur": "aucun album mono-fichier à éclater"}
     c = db.connect()
@@ -252,7 +339,6 @@ def demarrer() -> dict:
     c.close()
     logs.get(_LOG).info("job cue %d démarré : %d dossier(s)",
                         job_id, len(det["eclatables"]))
-    import threading
     threading.Thread(target=_worker, args=(job_id,), daemon=True).start()
     return {"ok": True, "job": job_id, "total": len(det["eclatables"])}
 
