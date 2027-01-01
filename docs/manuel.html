@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Music-Library-Manager — Manuel utilisateur v1.1</title>
+<style>
+  @page {
+    size: A4;
+    margin: 20mm 17mm 17mm 17mm;
+    @top-right { content: "Music-Library-Manager — manuel utilisateur v1.1"; font-size: 8pt; color: #999; font-family: sans-serif; }
+    @bottom-right { content: "page " counter(page); font-size: 8pt; color: #999; font-family: sans-serif; }
+  }
+  @page :first { @top-right { content: ""; } @bottom-right { content: ""; } }
+  * { box-sizing: border-box; }
+  body { font: 10pt/1.45 Georgia, "Times New Roman", serif; color: #222; margin: 0; }
+  h1, h2, h3, .sans { font-family: "Helvetica Neue", Arial, sans-serif; }
+  h1 { font-size: 20pt; color: #1d1f27; margin: 0 0 4pt; }
+  h2 { font-size: 14pt; color: #1d1f27; border-bottom: 2px solid #e0a458; padding-bottom: 3pt; margin: 0 0 10pt; }
+  h3 { font-size: 11.5pt; color: #1d1f27; margin: 14pt 0 5pt; }
+  p { margin: 5pt 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8pt 0; font-size: 9pt; font-family: Arial, sans-serif; }
+  th, td { border: 1px solid #ccc; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f2ede4; color: #1d1f27; }
+  tr { page-break-inside: avoid; }
+  .chapitre { page-break-before: always; }
+  .encadre { border-left: 4px solid #e0a458; background: #faf6ee; padding: 7pt 10pt; margin: 9pt 0; font-size: 9.5pt; page-break-inside: avoid; }
+  .encadre.info { border-left-color: #8a8f9c; background: #f2f3f5; }
+  .encadre .titre { font-family: Arial, sans-serif; font-weight: bold; font-size: 9pt; text-transform: uppercase; letter-spacing: .04em; color: #8a6d3b; margin-bottom: 3pt; }
+  .encadre.info .titre { color: #5d6470; }
+  ol, ul { margin: 5pt 0 5pt 18pt; padding: 0; }
+  li { margin: 3pt 0; }
+  code, .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 8.5pt; background: #f2f3f5; padding: 0 3pt; border-radius: 2pt; }
+  /* Couverture */
+  .couv { height: 250mm; display: flex; flex-direction: column; justify-content: center; position: relative; }
+  .couv .onde { position: absolute; bottom: 0; left: 0; right: 0; }
+  .couv .sous { font-size: 13pt; color: #555; font-family: Arial, sans-serif; margin-bottom: 24pt; }
+  .couv .meta { font-size: 9.5pt; color: #666; font-family: Arial, sans-serif; margin-top: 26pt; }
+  .couv .meta td { border: none; padding: 2pt 12pt 2pt 0; }
+  .couv .meta td:first-child { color: #999; width: 90pt; }
+  .sommaire td:first-child { width: 24pt; color: #e0a458; font-weight: bold; }
+  .pied { margin-top: 20pt; font-size: 8.5pt; color: #999; font-family: Arial, sans-serif; border-top: 1px solid #ddd; padding-top: 6pt; }
+</style>
+</head>
+<body>
+
+<!-- ================= COUVERTURE ================= -->
+<div class="couv">
+  <h1 style="font-size:26pt">Music-Library-Manager</h1>
+  <div class="sous">Manuel utilisateur — gestion de bibliothèque musicale sur le serveur Mac :<br>
+  catalogue, litiges, indexation, enrichissement, corbeille.</div>
+  <table class="meta">
+    <tr><td>Édition</td><td><strong>v1.1</strong> — mise à jour vagues 11 à 13 (indexation nocturne, replis Discogs/Apple, cache de détection cue)</td></tr>
+    <tr><td>Date</td><td>janvier 2027</td></tr>
+    <tr><td>Public</td><td>Utilisateur unique (Philippe)</td></tr>
+    <tr><td>Support</td><td>Interface web — http://192.168.0.190:8080</td></tr>
+  </table>
+  <svg class="onde" viewBox="0 0 800 120" preserveAspectRatio="none" style="height:120px;width:100%">
+    <path d="M0,70 C100,45 200,95 300,70 C400,45 500,90 600,68 C700,46 750,78 800,62 L800,120 L0,120 Z" fill="#e0a458" fill-opacity="0.25"/>
+    <path d="M0,88 C120,66 240,108 360,86 C480,64 600,104 720,84 C760,77 780,90 800,84 L800,120 L0,120 Z" fill="#c9a0e8" fill-opacity="0.22"/>
+    <path d="M0,104 C150,90 300,116 450,102 C600,88 700,112 800,100 L800,120 L0,120 Z" fill="#7ec699" fill-opacity="0.20"/>
+  </svg>
+</div>
+
+<!-- ================= SOMMAIRE ================= -->
+<div class="chapitre">
+<h2>Sommaire</h2>
+<table class="sommaire">
+  <tr><td>§</td><td>Chapitre</td></tr>
+  <tr><td>1</td><td>Premiers pas — accès, navigation, parcours types</td></tr>
+  <tr><td>2</td><td>Tableau de bord</td></tr>
+  <tr><td>3</td><td>Catalogue — albums, artistes, pistes, recherche, tri par DR</td></tr>
+  <tr><td>4</td><td>Indexation — jobs de fond, éclatement cue, indexation nocturne</td></tr>
+  <tr><td>5</td><td>Litiges — doublons, orphelins, anomalies</td></tr>
+  <tr><td>6</td><td>Corbeille</td></tr>
+  <tr><td>7</td><td>Enrichissement — MusicBrainz, puis Discogs et Apple en repli</td></tr>
+  <tr><td>8</td><td>Module ISO</td></tr>
+  <tr><td>9</td><td>Journal des écritures</td></tr>
+  <tr><td>10</td><td>Règles de gestion des fichiers</td></tr>
+  <tr><td>11</td><td>Points d'attention</td></tr>
+  <tr><td>12</td><td>Réponses rapides (FAQ)</td></tr>
+</table>
+<h3>Comment lire ce manuel</h3>
+<p>Chaque chapitre suit le même schéma : à quoi ça sert, ce que vous voyez, comment s'en servir
+(procédures numérotées), puis points d'attention dans des encadrés. L'encadré bordé ambre =
+attention ; l'encadré gris = information. Les noms de menus et de boutons sont ceux exacts de
+l'interface.</p>
+<p class="pied">Nouveautés de cette édition (v1.1) : §4.4 indexation nocturne automatique, §4.5 détection
+cue instantanée (cache disque), §7.2-7.3 replis Discogs/Apple et règle MBID.</p>
+</div>
+
+<!-- ================= 1. PREMIERS PAS ================= -->
+<div class="chapitre">
+<h2>1. Premiers pas</h2>
+<h3>1.1 Accès</h3>
+<ol>
+  <li>Ouvrir http://192.168.0.190:8080 depuis un appareil du réseau local.</li>
+  <li>Saisir le mot de passe (unique). La session reste valable 7 jours.</li>
+  <li>Après 5 tentatives erronées, le compte est verrouillé 15 minutes (protection anti brute-force).</li>
+</ol>
+<h3>1.2 Les 8 menus</h3>
+<table>
+  <tr><th>Menu</th><th>Rôle en une phrase</th></tr>
+  <tr><td>Tableau de bord</td><td>Vue d'ensemble : totaux, statuts, derniers jobs, lien vers ce manuel.</td></tr>
+  <tr><td>Catalogue</td><td>Parcourir et chercher : onglets Albums, Artistes, Pistes, tri par DR moyen.</td></tr>
+  <tr><td>Litiges</td><td>Trancher les doublons, orphelins et anomalies détectés.</td></tr>
+  <tr><td>Enrichir</td><td>Alimenter les métadonnées manquantes : MusicBrainz d'abord, Discogs puis Apple en repli.</td></tr>
+  <tr><td>ISO</td><td>Dépôt, extraction et contrôle des fichiers .iso.</td></tr>
+  <tr><td>Indexation</td><td>Lancer les jobs de fond : scans, hash, DR, éclatement cue. L'indexation nocturne automatique (§4.4) y est également visible.</td></tr>
+  <tr><td>Corbeille</td><td>Voir les fichiers mis à la corbeille et la vider.</td></tr>
+  <tr><td>Journal</td><td>Historique de toutes les écritures de tags, avec annulation.</td></tr>
+</table>
+<h3>1.3 Parcours types</h3>
+<p class="sans"><strong>J'ajoute un album (dossier copié dans la bibliothèque)</strong></p>
+<ol>
+  <li>Copier le dossier dans Music/&lt;Genre&gt;/&lt;Artiste&gt;/&lt;Album&gt; (structure à 3 niveaux obligatoire — voir §10).</li>
+  <li>Rien d'autre n'est requis : la tâche nocturne (§4.4) indexe, hashe et mesure l'album dans la nuit.
+      Pour ne pas attendre : menu Indexation → « Scanner la bibliothèque (rapide) ».</li>
+  <li>L'album apparaît dans Catalogue ; s'il manque des métadonnées, il passe en Enrichir ou en quarantaine.</li>
+</ol>
+<p class="sans"><strong>Je veux trier mes doublons</strong></p>
+<ol>
+  <li>S'assurer que le job hash est à jour (menu Indexation).</li>
+  <li>Ouvrir Litiges, onglet « doublons », traiter groupe par groupe (§5).</li>
+  <li>Après chaque session, vérifier la Corbeille puis la vider une fois satisfait.</li>
+</ol>
+<div class="encadre info">
+  <div class="titre">À savoir</div>
+  Tous les traitements de fond (scan, hash, DR, cue) s'exécutent un seul à la fois : lancer un job
+  alors qu'un autre tourne donne le message « un job est déjà en cours ». L'interface reste utilisable
+  pendant qu'un job tourne (le verrou de base de données n'est tenu que quelques millisecondes par piste).
+</div>
+</div>
+
+<!-- ================= 2. TABLEAU DE BORD ================= -->
+<div class="chapitre">
+<h2>2. Tableau de bord</h2>
+<p>La page d'accueil. Elle ne sert à rien d'autre qu'à prendre la température de la bibliothèque en un
+coup d'œil.</p>
+<h3>Ce que vous voyez</h3>
+<table>
+  <tr><th>Bloc</th><th>Contenu</th></tr>
+  <tr><td>Totaux</td><td>Nombre de pistes, d'albums, d'artistes, d'ISO détectés.</td></tr>
+  <tr><td>Statuts</td><td>Répartition des albums : ok / incomplet / quarantaine, et des pistes : ok / incomplet / manquant.</td></tr>
+  <tr><td>Derniers jobs</td><td>Historique des 5-6 derniers jobs de fond (type, statut, détail, horodatage) — y compris les jobs de la tâche nocturne (§4.4).</td></tr>
+  <tr><td>Lien manuel</td><td>En bas de page : « Manuel utilisateur (PDF) » — ouvre ou télécharge ce document.</td></tr>
+</table>
+<div class="encadre info">
+  <div class="titre">Information</div>
+  Si « manquant » ou « incomplet » augmente après un scan, c'est qu'un fichier a bougé ou que des
+  tags manquent : vérifier dans Catalogue (onglet Pistes) ou Litiges (orphelins).
+</div>
+</div>
+
+<!-- ================= 3. CATALOGUE ================= -->
+<div class="chapitre">
+<h2>3. Catalogue</h2>
+<p>Tous les albums, artistes et pistes de la bibliothèque, dans une page unique avec une barre de
+recherche commune.</p>
+<h3>3.1 La barre de recherche et les filtres</h3>
+<p>En haut de page : un champ « rechercher (titre, artiste, album) » et trois filtres — genre (liste), année
+(4 chiffres) et format (FLAC / DSD / WAV, actif sur l'onglet Pistes). La recherche s'applique aux 3
+onglets ; le bouton « Réinitialiser les filtres » remet tout à zéro.</p>
+<h3>3.2 L'onglet Albums (par défaut)</h3>
+<p>Grille de cartes : pochette (ou tuile à l'initiale si pas de pochette), titre, artiste, année, genre, statut
+(badge) et, si au moins un album de la page est mesuré, un badge « DR xx,x dB ».</p>
+<p>Le tri se change par les liens en haut de la grille : Titre · Artiste · Année · DR moyen · Statut.
+Chaque clic bascule montant/décroissant. Règle importante :</p>
+<div class="encadre">
+  <div class="titre">Règle du tri DR</div>
+  Le « DR moyen » est la moyenne des mesures LRA des pistes mesurées de l'album (calculée en
+  direct, jamais stockée). Les albums non mesurés apparaissent toujours en bas, quand bien
+  même on trie en décroissant.
+</div>
+<p>La pagination affiche 48 albums par page (≈ 50 pages pour 2 400 albums). Chaque carte est un lien
+vers la page album.</p>
+<h3>3.3 La page Album</h3>
+<p>Pochette, métadonnées (artiste, année, genre, n° de pistes, durée), le DR moyen (« 11,0 dB · 12/12
+pistes mesurées ») et la liste des pistes (n°, titre, format, durée, statut). Boutons :</p>
+<table>
+  <tr><th>Action</th><th>Effet</th></tr>
+  <tr><td>Éditer l'album</td><td>Formulaire album (titre, artiste, année, genre) — voir §7.4 pour le mode « appliquer aux pistes ».</td></tr>
+  <tr><td>Éditer une piste</td><td>Formulaire piste ; un champ laissé vide est conservé (jamais effacé).</td></tr>
+  <tr><td>Importer la pochette</td><td>Choisir une image ; elle est normalisée (~1000 px) et intégrée aux tags si demandé.</td></tr>
+</table>
+<h3>3.4 Les onglets Artistes et Pistes</h3>
+<p><strong>Artistes :</strong> liste A-Z (lettres cliquables) avec le nombre d'albums par artiste ; la page artiste liste ses
+albums.</p>
+<p><strong>Pistes :</strong> liste paginée de toutes les pistes correspondant à la recherche (titre, artiste, album), avec
+format, durée, statut et LRA. C'est l'outil de contrôle quand on cherche une piste précise.</p>
+<div class="encadre info">
+  <div class="titre">À savoir</div>
+  Les anciens liens « Artistes » et « Recherche » (barre de navigation précédente) redirigent vers le
+  Catalogue avec le bon onglet — les favoris existants continuent de fonctionner.
+</div>
+</div>
+
+<!-- ================= 4. INDEXATION ================= -->
+<div class="chapitre">
+<h2>4. Indexation — les jobs de fond</h2>
+<p>Tous les traitements longs se lancent ici et suivent les mêmes règles : un seul job à la fois, reprise
+possible après interruption (le job repart où il s'était arrêté), et commits par piste (le résultat est
+persisté au fil de l'eau).</p>
+<h3>4.1 Les 5 jobs</h3>
+<table>
+  <tr><th>Job</th><th>Bouton</th><th>Ce qu'il fait</th><th>Durée typique (28 000 pistes)</th></tr>
+  <tr><td>Scan rapide</td><td>Scanner la bibliothèque (rapide)</td><td>Détection des nouveaux/fichiers disparus, mise à jour des tags des fichiers déjà indexés. Ne relit pas les fichiers intacts.</td><td>10-30 s</td></tr>
+  <tr><td>Scan complet</td><td>Scanner la bibliothèque (complet)</td><td>Relect les tags de TOUTES les pistes, même sans changement. Préserve hash/DR des fichiers intacts (règle des lignes mtime/taille, §10).</td><td>30-60 min</td></tr>
+  <tr><td>Hash</td><td>Lancer le hash</td><td>Calcule le SHA-256 (tronqué, lecture seule) des pistes sans hash. Fonde la détection de doublons exacts.</td><td>2-4 h</td></tr>
+  <tr><td>DR</td><td>Mesurer le DR (LRA/LUFS)</td><td>Mesure le dynamic range et le niveau d'écoute (ffmpeg) des pistes sans mesure. Fonde le tri par DR et les comparaisons de doublons.</td><td>5-10 h</td></tr>
+  <tr><td>Cue</td><td>Éclater les cue sheets</td><td>Découpe les albums mono-fichier + .cue en pistes unitaires taguées (§4.2).</td><td>10-30 min</td></tr>
+</table>
+<h3>4.2 L'éclatement cue sheets</h3>
+<p>Certains albums sont stockés en un seul fichier audio + un fichier texte .cue (carte des pistes). Le
+module les détecte et les éclate :</p>
+<ol>
+  <li>Dans Indexation, la section « Cue sheets » liste les dossiers détectés (et, en gris, les cas non
+      standard ignorés, avec leur motif : multi-fichiers, cue orphelin…). Cette section s'affiche
+      instantanément (§4.5).</li>
+  <li>Cliquez « Éclater les cue sheets détectées » : un job découpe chaque album (ffmpeg), écrit les
+      tags de chaque piste (titre, artiste, album, année, genre, n° de piste) et déplace source + .cue +
+      log en corbeille (récupérable).</li>
+  <li>À la fin, un scan rapide indexe automatiquement les nouvelles pistes.</li>
+  <li>Les nouvelles pistes n'ont pas encore de hash ni de DR : relancer ces deux jobs pour compléter
+      (ou attendre la tâche nocturne, §4.4).</li>
+</ol>
+<div class="encadre info">
+  <div class="titre">Reprise après interruption</div>
+  Si le job cue est coupé (redémarrage, arrêt), les pistes déjà coupées ne sont pas recoupées : le job
+  repart sur les dossiers restants. Tant que vous ne videz pas la corbeille, tout est récupérable.
+</div>
+<h3>4.3 Suivi des jobs</h3>
+<p>En bas de page : le job en cours (type, progression, détail) et l'historique des 12 derniers jobs. Un job
+coupé par un redémarrage passe en « échec » automatiquement et se relance sans problème (il
+reprend où il s'était arrêté).</p>
+<h3>4.4 Indexation nocturne automatique</h3>
+<p>Chaque nuit à 3 h du matin (heure du conteneur, ici UTC), l'application enchaîne toute seule trois
+jobs existants, strictement séquentiels : <strong>scan rapide → hash → DR</strong>. Objectif : la musique
+ajoutée hors de l'application (copie sur le disque USB, synchronisation) est indexée, hashée et mesurée
+sans intervention.</p>
+<ul>
+  <li><strong>Nuit calme</strong> : rien de nouveau → la tâche ne coûte que quelques secondes (un scan rapide).</li>
+  <li><strong>Aucune interférence</strong> : si un job est déjà en cours au déclenchement (lancement manuel, gros job
+      DR de plusieurs jours), la nuit est sautée et reportée au lendemain.</li>
+  <li><strong>Conteneur éteint à l'heure prévue</strong> : la tâche est rattrapée au démarrage suivant.</li>
+  <li>Les jobs de la nuit apparaissent dans l'historique <strong>Indexation → Jobs</strong> comme des lancements
+      manuels (type, progression, détail).</li>
+  <li><strong>Lecture seule</strong> sur les fichiers audio : seule la base de données est écrite.</li>
+</ul>
+<p>Réglages (fichier de configuration ou variables d'environnement) : heure de la tâche
+(<code>indexation_nocturne.heure</code> / <code>MLM_INDEXATION_HOUR</code>, défaut 3) et désactivation
+(<code>MLM_INDEXATION_OFF=1</code>).</p>
+<h3>4.5 Détection des cue sheets : toujours instantanée</h3>
+<p>La détection des albums mono-fichier + .cue parcourt toute la bibliothèque (lecture disque). Pour que
+la page Indexation reste instantanée, le résultat est mis en cache sur disque
+(<code>cues_detection.json</code>, dans le dossier de données) et survit aux redémarrages du conteneur.
+Si le cache a plus d'une minute, la page sert immédiatement le dernier résultat connu pendant qu'un
+re-parcour complet se fait en arrière-plan. Le bouton « Éclater » relance toujours une détection fraîche
+avant de démarrer le job : aucune éclatation sur une liste périmée.</p>
+</div>
+
+<!-- ================= 5. LITIGES ================= -->
+<div class="chapitre">
+<h2>5. Litiges</h2>
+<p>Page de travail des problèmes de catalogage. En haut : le récapitulatif (litiges ouverts, résolus, et « déjà
+traité » par action — ex. « 12 × corbeille ») ; en bas : le suivi du job en cours et l'historique.</p>
+<h3>5.1 Les 3 types de litiges</h3>
+<table>
+  <tr><th>Type</th><th>Détection</th><th>Ce qu'il faut faire</th></tr>
+  <tr><td>Doublon</td><td>Même titre dans un même album avec des fichiers distincts (hashs différents), ou groupe de pistes au même titre normalisé.</td><td>Comparer les pistes (le bouton « Mesurer le Dynamic Range » mesure le LRA des 2 pistes comparées), garder la meilleure, corbeiller l'autre.</td></tr>
+  <tr><td>Orphelin</td><td>Fichier audio sans tag titre (et sans numéro de piste).</td><td>Lire le fichier, corriger les tags via Édition (ou un tagger externe), puis « Résoudre ».</td></tr>
+  <tr><td>Anomalie</td><td>Numéro de piste incohérent, piste sans album, etc.</td><td>Vérifier le cas par cas et corriger ou corbeiller.</td></tr>
+</table>
+<h3>5.2 Les actions de résolution</h3>
+<p>Chaque fiche de litige ouvert propose ses actions (boutons) :</p>
+<table>
+  <tr><th>Action</th><th>Effet sur les fichiers</th></tr>
+  <tr><td>Conserver</td><td>Ne touche aucun fichier : marque le litige comme résolu (les deux versions sont volontairement gardées).</td></tr>
+  <tr><td>Corbeille (piste X)</td><td>Déplace la piste choisie dans Music/_corbeille/ (structure préservée) et supprime sa ligne de la base.</td></tr>
+  <tr><td>Corbeille (tous)</td><td>Déplace tous les fichiers du groupe en corbeille.</td></tr>
+  <tr><td>Ignorer (faux positif)</td><td>Ne touche aucun fichier : ferme le litige sans action. À utiliser quand la détection s'est trompée (ex. compilation où toutes les pistes partagent un contexte).</td></tr>
+  <tr><td>Mesurer le Dynamic Range</td><td>Lance la mesure LRA/LUFS des 2 pistes comparées (job court, suivi en bas de page).</td></tr>
+  <tr><td>Marquer comme orphelin / réanalyser</td><td>Relance la détection sur le groupe concerné.</td></tr>
+</table>
+<h3>5.3 Procédure de revue d'un groupe de doublons</h3>
+<ol>
+  <li>Lire la fiche : titre commun, liste des pistes avec hash, durée, LRA.</li>
+  <li>Si le doute subsiste sur la qualité, lancer « Mesurer le Dynamic Range » et comparer les valeurs (un master a souvent un LRA plus élevé).</li>
+  <li>Choisir la piste à conserver, puis cliquer « Corbeille » sur l'autre. Le fichier va dans _corbeille, pas supprimé.</li>
+  <li>Le litige passe en « résolu » ; le récapitulatif en haut s'incrémente.</li>
+  <li>Quand votre session est finie : menu Corbeille → « Vider » (une fois que tout est vérifié — §6).</li>
+</ol>
+<div class="encadre">
+  <div class="titre">Attention — les compilations</div>
+  Une compilation « Various Artists » peut déclencher un litige doublon qui regroupe TOUTES ses pistes
+  (faux positif créé avant que les titres ne soient lisibles). Ne le résoudre JAMAIS par « Corbeille » :
+  utilisez « Ignorer (faux positif) ». C'est ainsi qu'un litige regroupe 14 pistes d'un même album —
+  vérifiez toujours la liste avant d'agir.
+</div>
+<h3>5.4 Filtrer les résolus</h3>
+<p>Le filtre de statut en haut (« ouverts / résolus / tous ») permet de revoir l'historique des décisions. Les
+fiches résolues restent consultables (action prise, date) sans action possible.</p>
+</div>
+
+<!-- ================= 6. CORBEILLE ================= -->
+<div class="chapitre">
+<h2>6. Corbeille</h2>
+<p>La corbeille est le dossier Music/_corbeille/ du disque : tout ce qui y est envoyé y reste récupérable
+(il suffit de replacer le fichier au bon endroit et de rescaner).</p>
+<h3>6.1 Ce que vous voyez</h3>
+<p>La page liste les fichiers de la corbeille avec leur chemin relatif (la structure d'origine est préservée,
+donc un dossier s'identifie facilement) et leur taille. Un album corbeillé apparaît comme
+dossier/&lt;fichier1&gt;, &lt;fichier2&gt;…</p>
+<h3>6.2 Vider la corbeille</h3>
+<p>Le bouton « Vider la corbeille » demande une confirmation, puis supprime définitivement tous les
+fichiers. Deux règles :</p>
+<div class="encadre">
+  <div class="titre">Règle D11 — refus tant qu'un litige est ouvert</div>
+  La purge normale est refusée tant qu'au moins un litige est en statut « ouvert » : il faut d'abord les
+  tous trancher (ou utiliser la purge forcée, ci-dessous). La purge forcée (bouton distinct, confirmation
+  explicite) permet de vider même avec des litiges ouverts — utile quand les fichiers corbeillés n'ont plus
+  rien à voir avec les litiges restants (ex. résidus d'éclatement cue). Le choix est journalisé.
+</div>
+<h3>6.3 Quand vider ?</h3>
+<p>Après une session de litiges, seulement : 1) vous avez traité tous les litiges ; 2) vous avez relu la liste
+de la corbeille ; 3) le contenu vous semble bon. Ensuite « Vider ». En cas de doute, laissez-la pleine
+— elle ne coûte rien.</p>
+</div>
+
+<!-- ================= 7. ENRICHISSEMENT ================= -->
+<div class="chapitre">
+<h2>7. Enrichissement — MusicBrainz, Discogs, Apple</h2>
+<p>Remplit les métadonnées manquantes depuis des bases publiques. L'application sort sur Internet
+(sortie autorisée) pour interroger les API.</p>
+<h3>7.1 Le cycle (MusicBrainz d'abord)</h3>
+<ol>
+  <li>Ouvrir Enrichir : la page liste les albums avec des métadonnées incomplètes (manque artiste,
+      titre, année, genre).</li>
+  <li>Cliquez « Rechercher sur MusicBrainz » sur un album : l'application interroge MusicBrainz et affiche
+      les propositions (plusieurs candidats possibles, avec score de confiance).</li>
+  <li>Choisissez le bon candidat, puis validez champ par champ : chaque champ peut être accepté
+      tel quel ou modifié avant validation.</li>
+  <li>Après validation : les tags sont écrits (journalisés, §9), l'album sort de quarantaine si sa
+      structure est complète, et il peut être déplacé dans le dossier Genre/Artiste/Album correct.</li>
+</ol>
+<div class="encadre">
+  <div class="titre">Attention — artistes « Various »</div>
+  Les compilations Various Artists ne sont pas toujours bien traitées par MusicBrainz (plusieurs labels,
+  éditions). Préférez la validation manuelle (champ par champ) plutôt que l'acceptation en bloc pour
+  ces albums.
+</div>
+<h3>7.2 Les sources de repli : Discogs puis Apple</h3>
+<p>Quand MusicBrainz ne renvoie <strong>aucun résultat</strong> et que l'album n'a pas encore de MBID,
+l'application cherche automatiquement dans deux sources de repli, classées dans l'ordre :</p>
+<table>
+  <tr><th>Source</th><th>Accès</th><th>Ce qu'elle fournit</th></tr>
+  <tr><td><strong>Discogs</strong></td><td>Nécessite un jeton personnel (<code>DISCOGS_TOKEN</code>, gratuit sur discogs.com/settings/developers, limite 60 requêtes/minute), stocké dans le fichier d'environnement du conteneur (/home/philippe/mlm/env, chmod 600). Sans jeton configuré, Discogs est simplement ignoré.</td><td>Album et piste (titres, année, label), pochette.</td></tr>
+  <tr><td><strong>Apple</strong></td><td>API publique, sans clé.</td><td>Sans clé, uniquement au niveau album (titre, artiste, année, pochette) — <strong>pas les pistes</strong>.</td></tr>
+</table>
+<p>Les candidats de chaque source sont mélangés aux candidats MusicBrainz et triés par score ; la <strong>provenance est affichée sur chaque candidat</strong> (MusicBrainz, Discogs ou Apple). La validation
+se fait champ par champ, exactement comme pour MusicBrainz.</p>
+<h3>7.3 La règle MBID</h3>
+<div class="encadre">
+  <div class="titre">Règle — MBID réservé à MusicBrainz</div>
+  Le champ <code>mbid</code> de la base (et le tag MBID, MusicBrainz Identification) n'est écrit <strong>que pour les
+  candidats MusicBrainz</strong>. Les identifiants Discogs et Apple ne sont jamais écrits dans les tags
+  ni dans albums.mbid : ils servent uniquement à la recherche et à l'affichage. Un album enrichi via
+  Discogs ou Apple peut donc être re-cherché sur MusicBrainz plus tard sans conflit.
+</div>
+<h3>7.4 L'édition d'album (page Album → « Éditer l'album »)</h3>
+<p>Formulaire : titre, artiste, année, genre. L'option « appliquer ces valeurs aux pistes de l'album » écrit
+aussi les tags correspondants de chaque fichier. Un champ laissé vide est conservé (jamais
+effacé). Toute erreur de l'API ou du disque provoque un rollback : aucune écriture partielle.</p>
+</div>
+
+<!-- ================= 8. ISO ================= -->
+<div class="chapitre">
+<h2>8. Module ISO</h2>
+<p>Gère les fichiers .iso déposés dans la bibliothèque : extraction des pistes audio en fichiers unitaires,
+contrôle, puis suppression conditionnelle de l'ISO.</p>
+<h3>8.1 Le cycle</h3>
+<ol>
+  <li>Déposer un .iso dans un dossier de la bibliothèque ; l'app le détecte (menu ISO → « ISO détectés »).</li>
+  <li>Cliquez « Extraire » : un job démonte l'ISO et copie les pistes audio dans un sous-dossier
+      (nommé d'après l'ISO).</li>
+  <li>Vérifier le résultat (liste des pistes extraites). Puis choisir : « Valider, supprimer l'ISO » (règle D4
+      : suppression uniquement après extraction complète vérifiée) ou « Conserver l'ISO ».</li>
+  <li>Le bouton « Rescan effectué » en haut signale à l'app que vous avez rescané manuellement
+      (resync des totaux).</li>
+</ol>
+<div class="encadre">
+  <div class="titre">Règle D4</div>
+  Un ISO n'est supprimé qu'après extraction complète ET validation explicite. L'ISO « conservé »
+  reste disponible pour une re-extraction ou une consultation. Une extraction interrompue est reprise au
+  relancement (les pistes déjà copiées ne sont pas recopiées).
+</div>
+</div>
+
+<!-- ================= 9. JOURNAL ================= -->
+<div class="chapitre">
+<h2>9. Journal des écritures</h2>
+<p>Chaque modification de tag (piste ou album, par l'interface, une source d'enrichissement ou l'import cue)
+est tracée : quand, quelle entité, quel champ, valeur précédente → nouvelle valeur, source, fichier.</p>
+<h3>9.1 Filtres</h3>
+<table>
+  <tr><th>Filtre</th><th>Valeurs</th></tr>
+  <tr><td>Recherche (texte)</td><td>champ, valeur, fichier</td></tr>
+  <tr><td>Source</td><td>manuel / musicbrainz / discogs / apple / import</td></tr>
+  <tr><td>Entité</td><td>piste / album</td></tr>
+</table>
+<h3>9.2 L'annulation</h3>
+<p>Chaque ligne a un bouton « Annuler » : il rétablit la valeur précédente et est lui-même journalisé (on
+peut donc re-annuler l'annulation). Les écritures de pochette ne sont pas annulables (pas de valeur
+précédente exploitable).</p>
+<div class="encadre info">
+  <div class="titre">Utilité pratique</div>
+  Avant un « appliquer aux pistes » sur un grand album, ou avant un enrichissement en bloc : si un
+  champ est mal choisi, le Journal permet de revenir en arrière sans ouvrir un tagger.
+</div>
+</div>
+
+<!-- ================= 10. RÈGLES ================= -->
+<div class="chapitre">
+<h2>10. Règles de gestion des fichiers</h2>
+<h3>10.1 La structure attendue</h3>
+<table>
+  <tr><th>Niveau</th><th>Contenu</th><th>Exemple</th></tr>
+  <tr><td>1</td><td>Genre (dossier)</td><td>Jazz, Rock, Funk, Techno, Ethnic…</td></tr>
+  <tr><td>2</td><td>Artiste (dossier)</td><td>Sonny Rollins, The Avener, Various…</td></tr>
+  <tr><td>3</td><td>Album (dossier)</td><td>Solid, The Wanderings Of The Avener…</td></tr>
+  <tr><td>4</td><td>Fichiers</td><td>01 - Title.flac, 02 - Title.flac, Pochette.jpg</td></tr>
+</table>
+<p>Les dossiers réservés (ignorés par les scans) : _corbeille (corbeille), _iso (module ISO). Tout album
+hors de cette structure (dossier Genre/Album sans Artiste) passe en quarantaine — il faut créer le
+niveau artiste puis rescaner.</p>
+<h3>10.2 Politique de tags par format</h3>
+<table>
+  <tr><th>Format</th><th>Tags écrits</th></tr>
+  <tr><td>FLAC</td><td>VIB (Vorbis Comments) : tous les champs + pochette intégrée.</td></tr>
+  <tr><td>WAV</td><td>ID3v2 (bloc RIFF) : même couverture.</td></tr>
+  <tr><td>DSD (.dsf)</td><td>Headers DSD : titre, artiste, album, année, genre, n° de piste (pas de pochette intégrée).</td></tr>
+</table>
+<h3>10.3 Ce que l'application fait (ou ne fait pas) aux fichiers</h3>
+<div class="encadre">
+  <div class="titre">Lecture seule garantie</div>
+  Scan, hash, DR et litiges ne font que lire les fichiers audio. Seules les actions explicites (Édition,
+  Enrichissement, éclatement cue) ÉCRIVENT — et chaque écriture est journalisée (§9). Le découpage cue
+  crée de nouveaux fichiers et envoie l'original en corbeille (récupérable). La tâche nocturne (§4.4)
+  est comprise dans la lecture seule.
+</div>
+<h3>10.4 Hash et DR : ce qui est stocké, ce qui est préservé</h3>
+<p>Le hash (SHA-256 tronqué à 64 caractères) et le DR (LRA en dB, LUFS) sont stockés dans la base
+de données, pas dans les fichiers. Règle de préservation : un scan ne réinitialise le hash/DR d'un
+fichier que si une ligne de référence (mtime + taille) existe en base ET diffère du disque. Aucune
+référence, ou référence identique → les valeurs sont conservées. Conséquence : un scan complet
+(force) relit tous les tags mais ne détruit jamais les calculs des fichiers intacts.</p>
+<h3>10.5 Sauvegarde</h3>
+<p>La base de données (et le journal) est sauvegardée quotidiennement (rétention 7 jours) dans
+/home/philippe/mlm/data. La bibliothèque audio elle-même n'est pas sauvegardée par l'application —
+consulter la sauvegarde disque externe si besoin.</p>
+</div>
+
+<!-- ================= 11. POINTS D'ATTENTION ================= -->
+<div class="chapitre">
+<h2>11. Points d'attention</h2>
+<table>
+  <tr><th>#</th><th>Point</th><th>Détail</th></tr>
+  <tr><td>1</td><td>Un job à la fois</td><td>Tous les jobs de fond (scan, hash, DR, cue) sont exclusifs. Lancer un job pendant un autre donne « un job est déjà en cours » — c'est normal. La tâche nocturne saute sa nuit dans ce cas (§4.4).</td></tr>
+  <tr><td>2</td><td>Le disque USB</td><td>La bibliothèque est sur un disque externe USB : les jobs longs (hash, DR) sont des lectures intensives. Éviter de débrancher le disque pendant un job (reprise possible mais perte de temps).</td></tr>
+  <tr><td>3</td><td>Vider la corbeille = irréversible</td><td>La corbeille est le SEUL filet de sécurité avant suppression. Relire la liste avant « Vider », et ne vider qu'après avoir traité les litiges (règle D11).</td></tr>
+  <tr><td>4</td><td>Rescan LMS</td><td>Après tout changement de fichiers (ajout, éclatement cue, corbeille), Music Assistant / LMS doit rescanner sa bibliothèque manuellement (bouton « Rescan » de LMS) pour voir les nouvelles pistes.</td></tr>
+  <tr><td>5</td><td>Conteneur Docker</td><td>L'application tourne dans un conteneur Docker (image mlm:latest). Après un build d'image, un simple « docker restart » ne suffit PAS : il faut stop + rm + run avec la nouvelle image. La base de données est en volume : les données ne sont jamais perdues au redémarrage.</td></tr>
+  <tr><td>6</td><td>Champs vides = conservés</td><td>Dans tous les formulaires d'édition, laisser un champ vide ne supprime pas la valeur existante. Pour effacer un tag, il faut le remplacer explicitement par une valeur non vide (ou via tagger externe).</td></tr>
+  <tr><td>7</td><td>Quarantaine</td><td>Un album en quarantaine a une structure incomplète (pas de niveau artiste) ou des métadonnées en attente. Il n'est pas perdu : corriger la structure + rescaner, ou passer par Enrichir.</td></tr>
+  <tr><td>8</td><td>Litige compilation</td><td>Voir l'encadré §5.3 : un litige doublon qui regroupe toutes les pistes d'un album est un faux positif — « Ignorer », jamais « Corbeille ».</td></tr>
+  <tr><td>9</td><td>Durée des jobs DR</td><td>Le LRA/LUFS demande un décodage complet de chaque piste : comptez plusieurs heures pour une bibliothèque de 28 000 pistes (DSD inclus, 5-10 h). Le job est reprenable — une coupure ne perd que la piste en cours.</td></tr>
+  <tr><td>10</td><td>Tags DSD limités</td><td>Les fichiers .dsf acceptent moins de champs que le FLAC (pas de pochette intégrée). L'interface propose les champs disponibles par format ; les autres sont ignorés silencieusement.</td></tr>
+  <tr><td>11</td><td>Mot de passe et session</td><td>5 échecs = verrouillage 15 min. La session dure 7 jours. En cas de mot de passe perdu : il est dans l'environnement du conteneur (MLM_PASSWORD) — redéployer le conteneur avec la valeur choisie.</td></tr>
+  <tr><td>12</td><td>Ne pas éditer les fichiers pendant un job</td><td>Si vous voulez modifier des tags manuellement (tagger externe), attendre la fin du job en cours : sinon le scan suivant verra des mtime incohérents et réinitialisera les hash/DR concernés.</td></tr>
+  <tr><td>13</td><td>Jeton Discogs</td><td>Le repli Discogs (§7.2) exige DISCOGS_TOKEN dans /home/philippe/mlm/env. Sans lui, seul Apple (niveau album) complète MusicBrainz. Jeton gratuit, 60 requêtes/minute.</td></tr>
+  <tr><td>14</td><td>Identifiants de repli jamais tagués</td><td>Les id Discogs/Apple ne sont jamais écrits dans les tags ni dans albums.mbid (§7.3) — le MBID reste réservé à MusicBrainz.</td></tr>
+</table>
+</div>
+
+<!-- ================= 12. FAQ ================= -->
+<div class="chapitre">
+<h2>12. Réponses rapides</h2>
+<table>
+  <tr><th>Question</th><th>Réponse</th></tr>
+  <tr><td>Un album n'apparaît pas dans le Catalogue</td><td>Vérifier : 1) le dossier est bien Genre/Artiste/Album ; 2) un scan rapide a été lancé (ou attendre la tâche nocturne, §4.4) ; 3) le fichier a un tag titre (sinon → orphelin dans Litiges).</td></tr>
+  <tr><td>Le badge DR est vide sur un album</td><td>Le job DR n'a pas encore mesuré ses pistes (ou il a été mesuré avant le dernier retag). Relancer « Mesurer le DR » : il ne mesure que les pistes sans mesure.</td></tr>
+  <tr><td>Le tri DR montre des albums à 0,0 dB</td><td>Ces albums n'ont pas encore de mesure : ils sont en bas par construction (§3.2). Lancer le job DR.</td></tr>
+  <tr><td>Un scan a mis mes albums en « incomplet »</td><td>Vérifier les tags (titre, n° de piste) et l'année d'album. Voir §10.1 pour la structure attendue. Un scan complet ne détruit pas les calculs (§10.4).</td></tr>
+  <tr><td>Comment savoir si un litige doublon est un vrai doublon ?</td><td>Comparer les hashs (identiques = même fichier ; différents = deux versions) et les LRA (un master a souvent un LRA supérieur). Le bouton « Mesurer le Dynamic Range » fait la mesure à la demande.</td></tr>
+  <tr><td>Je veux annuler une écriture de tag</td><td>Menu Journal → rechercher → « Annuler ». La valeur précédente est rétablie et l'annulation est journalisée.</td></tr>
+  <tr><td>La corbeille refuse de se vider</td><td>Règle D11 : des litiges sont ouverts. Soit les traiter, soit « Purge forcée » (confirmation explicite) si les fichiers n'ont rien à voir.</td></tr>
+  <tr><td>Un .iso a disparu après extraction</td><td>C'est la règle D4 : suppression après validation. Si l'ISO doit revenir, le conserver avant extraction la prochaine fois, ou le retélécharger.</td></tr>
+  <tr><td>L'application ne répond plus pendant un job</td><td>C'est normal sur les pages lourdes (Litiges avec beaucoup de groupes). Le job lui-même continue ; recharger la page. Le conteneur reste utilisable (health check OK).</td></tr>
+  <tr><td>Comment ajouter un nouveau genre ?</td><td>Créer le dossier Genre dans Music/ et y placer les albums. Le genre dans les tags suit le dossier ; la liste des filtres du Catalogue s'adapte automatiquement.</td></tr>
+  <tr><td>Musique ajoutée hors de l'app : que faire ?</td><td>Rien — la tâche nocturne (§4.4) indexe, hashe et mesure dans la nuit. Pour ne pas attendre : « Scanner la bibliothèque (rapide) » puis hash/DR manuellement.</td></tr>
+  <tr><td>Pourquoi la page Indexation est-elle instantanée ?</td><td>La détection cue est mise en cache sur disque et rafraîchie en arrière-plan (§4.5). Le bouton « Éclater » repart toujours d'une détection fraîche.</td></tr>
+  <tr><td>Discogs ne répond pas / « aucun jeton »</td><td>Vérifier DISCOGS_TOKEN dans /home/philippe/mlm/env (jeton gratuit discogs.com/settings/developers), puis redéployer le conteneur (stop + rm + run avec --env-file). Sans jeton, Discogs est ignoré proprement.</td></tr>
+</table>
+<p class="pied">Fin du manuel — v1.1 (édition détaillée, vagues 11 à 13). Pour les vagues futures, le lien du
+Tableau de bord pointe toujours vers la dernière version.</p>
+</div>
+
+</body>
+</html>
